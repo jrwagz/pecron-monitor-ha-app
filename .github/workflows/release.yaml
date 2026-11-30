@@ -22,7 +22,7 @@ env:
 jobs:
   validate:
     name: Validate
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       packages: read
@@ -101,7 +101,7 @@ jobs:
   manifest:
     name: Publish the multi-arch manifest
     needs: [validate, build]
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: read
       id-token: write
@@ -129,7 +129,7 @@ jobs:
   github-release:
     name: Tag and GitHub release
     needs: manifest
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
     steps:
@@ -151,7 +151,7 @@ jobs:
   pull-request:
     name: Open the version pull request
     needs: github-release
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     permissions:
       contents: write
       pull-requests: write
