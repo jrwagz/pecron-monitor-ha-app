@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import random
 import re
 import signal
 import sys
@@ -14,6 +15,7 @@ import pytest
 
 from pecron_app import runner as runner_mod
 from pecron_app.broker import MqttSettings, MqttUnavailable
+from pecron_app.output import THRESHOLDS, Output
 from pecron_app.runner import Runner, check
 
 FAKE = str(Path(__file__).parent / "fake_monitor.py")
@@ -178,6 +180,32 @@ def test_config_error_exits_without_child(env):
     assert env.starts == 0
 
 
+def test_broker_config_error_exits_without_child(env):
+    env.write_options(options(mqtt={}))
+    env.plan({"exit": 0})
+    r = env.runner()
+    del r.environ["SUPERVISOR_TOKEN"]  # no manual host and no Supervisor
+    assert r.run() == 1
+    assert "No MQTT broker" in env.out
+    assert env.starts == 0
+    assert "Retry" not in env.out
+
+
+@pytest.mark.parametrize("alias", ["", "aaa: *a\n"], ids=["plain", "aliased"])
+def test_tsl_too_deep_to_write_exits_without_child(env, alias):
+    nested = "[" * 400 + "]" * 400  # shallow enough to read, too deep to write
+    entry = f"{{id: 1, type: BOOL, access: RW, x: &a {nested}}}"
+    env.setup_path.write_text(
+        f'devices:\n- device_key: "a1b2c3d4e5f6"\n  tsl_cache: {{ac: {entry}}}\n{alias}'
+    )
+    env.plan({"exit": 0})
+    assert env.runner().run() == 1
+    assert "nested too deeply to be written" in env.out
+    assert "Unexpected error" not in env.out
+    assert env.starts == 0
+    assert not list(env.tmp.glob(".pecron-monitor-*"))
+
+
 def test_setup_file_error_exits(env):
     env.setup_path.write_text("devices: [")
     assert env.runner().run() == 1
@@ -245,6 +273,25 @@ def test_stop_during_delay_exits_at_once(env):
     assert env.starts == 1
 
 
+def test_stop_between_stop_check_and_child_start_stops_the_child(env, monkeypatch):
+    env.plan({"sleep": 30})
+    r = env.runner()
+    real_popen = runner_mod.subprocess.Popen
+    children = []
+
+    def popen(*args, **kwargs):
+        r._stop()  # the loop already checked; _child is still None
+        children.append(real_popen(*args, **kwargs))
+        return children[-1]
+
+    monkeypatch.setattr(runner_mod.subprocess, "Popen", popen)
+    started = time.monotonic()
+    assert r.run() == 0
+    assert time.monotonic() - started < 5
+    assert len(children) == 1  # started, then stopped well within its 30 s
+    assert "Retry" not in env.out
+
+
 @pytest.mark.parametrize("phase", ["run", "delay"])
 def test_real_sigterm(env, phase):
     env.plan({"sleep": 30} if phase == "run" else {"exit": 1})
@@ -278,6 +325,28 @@ def test_redaction_of_app_and_library_output(env):
     assert "login *** / ***" in env.out
 
 
+def test_no_complete_secret_ever_reaches_the_output():
+    # A small alphabet makes secrets overlap and contain each other. No "*"
+    # (the mask) and no newline (the line separator): a secret holding either
+    # can be pieced together from a mask or across lines.
+    rng = random.Random(20)
+    for _ in range(1000):
+        secrets = [
+            "".join(rng.choices("ab1 -", k=rng.randint(1, 6))) for _ in range(rng.randint(1, 4))
+        ]
+        stream = io.StringIO()
+        out = Output(rng.choice(list(THRESHOLDS)), stream)
+        out.add_secrets(*secrets, None)
+        pieces = [*secrets, "x", " ", "12:00:00 ", "INFO ", "ERROR "]
+        for _ in range(rng.randint(1, 5)):
+            line = "".join(rng.choices(pieces, k=rng.randint(0, 8)))
+            rng.choice([out.info, out.warning, out.error, out.library])(line)
+        written = stream.getvalue()
+        for secret in secrets:
+            # The trimmed form is redacted too; it is inside the raw one.
+            assert (secret.strip() or secret) not in written, (secrets, written)
+
+
 def test_service_mqtt_password_redacted(env, monkeypatch):
     monkeypatch.setattr(
         runner_mod,
@@ -296,14 +365,14 @@ def test_level_filter_with_continuations(env):
             "exit": 1,
             "lines": [
                 "pre-log print line",
-                "12:00:00 INFO hidden info",
-                "hidden continuation of info",
+                "12:00:00 INFO suppressed info",
+                "suppressed continuation of info",
                 "12:00:00 WARNING shown warning",
                 "  shown continuation of warning",
-                "12:00:00 DEBUG hidden debug",
+                "12:00:00 DEBUG suppressed debug",
                 "Traceback (most recent call last):",
-                "  hidden frame",
-                "ValueError: hidden traceback end",
+                "  suppressed frame",
+                "ValueError: suppressed traceback end",
                 "12:00:00 ERROR shown error",
             ],
         }
@@ -312,7 +381,7 @@ def test_level_filter_with_continuations(env):
     out = env.out
     for shown in ("pre-log print line", "shown warning", "shown continuation", "shown error"):
         assert shown in out
-    assert "hidden" not in out
+    assert "suppressed" not in out
     assert "Retry 1 in 5 s" in out  # retry lines always print
     assert "Pecron Monitor HA App" not in out  # INFO app lines are filtered too
 
@@ -367,6 +436,13 @@ def test_last_error_line_in_retry_message(env):
     assert "exited with code 1; last error: socket closed" in env.out
     assert "exited with code 1; last error: OSError: disk gone" in env.out
     assert re.search(r"exited with code 0\n", env.out)
+
+
+def test_child_killed_by_signal(env):
+    env.plan({"signal": int(signal.SIGKILL)})
+    run_with_waits(env.runner(), 1)
+    assert f"pecron-monitor was killed by signal {int(signal.SIGKILL)}" in env.out
+    assert "Retry 1 in 5 s" in env.out
 
 
 def test_login_rejected(env):
@@ -441,6 +517,16 @@ def test_check_unreadable_options(env):
     env.options_path.write_text("{not json")
     assert run_check(env) == 1
     assert "Cannot read the app options" in env.out
+
+
+def test_check_unexpected_error_is_reported_redacted(env, monkeypatch):
+    def boom(options, tsl):
+        raise RuntimeError(f"broken by {AUTH_KEY}")
+
+    monkeypatch.setattr(runner_mod.cfg, "validate", boom)
+    assert run_check(env) == 1
+    assert "ERROR Unexpected error:" in env.out
+    assert "RuntimeError: broken by ***" in env.out
 
 
 # --- contract with the pinned library ----------------------------------------

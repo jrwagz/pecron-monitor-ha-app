@@ -2,6 +2,7 @@
 
 import copy
 import os
+import random
 from pathlib import Path
 
 import pytest
@@ -122,6 +123,109 @@ def test_invalid_tsl_names_device(tmp_path, tsl):
 def test_keys_are_lower_cased(tmp_path):
     data = {"devices": [{"device_key": " A1B2C3D4E5F6 ", "tsl_cache": F3000_TSL}]}
     assert load_tsl(write(tmp_path, data)) == {"a1b2c3d4e5f6": F3000_TSL}
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["[" * 2000, "{a: " * 2000, "- " * 2000, "".join("  " * i + f"k{i}:\n" for i in range(1500))],
+    ids=["flow-sequence", "flow-mapping", "block-sequence", "block-mapping"],
+)
+def test_deeply_nested_yaml_is_a_config_error(tmp_path, text):
+    assert "nested too deeply" in load_error(write(tmp_path, text, raw=True))
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "!!int hunter2-secret",
+        "!!float hunter2-secret",
+        "!!bool hunter2-secret",
+        "!!timestamp hunter2-secret",
+        "2020-13-45",
+        "1" * 5000,
+    ],
+    ids=["int", "float", "bool", "timestamp", "date", "huge-int"],
+)
+def test_malformed_value_reports_no_content(tmp_path, value):
+    message = load_error(write(tmp_path, f"password: {value}\ndevices: []\n", raw=True))
+    assert message.endswith(": is not valid YAML.")
+
+
+SECRET = "hunter2-secret"
+# The only device_key value is quoted, so SECRET can never become one (device
+# keys are the one piece of file content messages may show).
+DEVICE = '- device_key: "a1b2c3d4e5f6"\n'
+# Starting from valid openings lets runs get past the YAML parser.
+OPENINGS = ["", "devices:\n", f"devices:\n{DEVICE}", f"devices:\n{DEVICE}  tsl_cache: "]
+TOKENS = [
+    "devices:",
+    DEVICE,
+    "{ac: {id: 1, type: BOOL, access: RW}}\n",
+    "!!int ",
+    "!!float ",
+    "!!bool ",
+    "!!timestamp ",
+    "2020-13-45",
+    "tsl_cache:",
+    "\n",
+    "  ",
+    "- ",
+    "{",
+    "}",
+    "[",
+    "]",
+    ",",
+    ":",
+    "'",
+    '"',
+    "#",
+    "&a ",
+    "*a",
+    "!!python/object ",
+    "!!binary ",
+    "---\n",
+    "%YAML 1.1\n",
+    "id: 1",
+    "type: BOOL",
+    "access: RW",
+    "null",
+    "\t",
+    "\x00",
+    f"password: {SECRET}\n",
+    SECRET,
+]
+
+
+ERROR_KINDS = (
+    "is not UTF-8",
+    "is not valid YAML",
+    "has no devices list",
+    "has no text device_key",
+    "is listed more than once",
+    "the tsl_cache of device key",
+)
+
+
+def test_any_text_gives_a_dict_or_a_config_error_without_content(tmp_path):
+    rng = random.Random(20)
+    path = tmp_path / "pecron-setup.yaml"
+    outcomes = set()
+    for _ in range(3000):
+        text = rng.choice(OPENINGS) + "".join(rng.choices(TOKENS, k=rng.randint(0, 8)))
+        if rng.random() < 0.02:
+            text += "\udcff"  # written as the byte 0xff: not UTF-8
+        path.write_bytes(text.encode("utf-8", "surrogateescape"))
+        try:
+            result = load_tsl(str(path))
+        except ConfigError as e:
+            (message,) = e.errors
+            assert message.startswith("Setup file "), text
+            assert SECRET not in str(e), text
+            outcomes.update(kind for kind in ERROR_KINDS if kind in message)
+        else:
+            assert isinstance(result, dict), text
+            outcomes.add("tsl" if result else "empty")
+    assert outcomes == {*ERROR_KINDS, "tsl", "empty"}  # the generator reaches every path
 
 
 # --- validate with TSL ---------------------------------------------------

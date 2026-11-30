@@ -46,6 +46,12 @@ def load_tsl(path: str) -> dict[str, dict]:
         mark = getattr(e, "problem_mark", None)
         where = f" at line {mark.line + 1}, column {mark.column + 1}" if mark else ""
         raise _fail(f"is not valid YAML{where}.") from None
+    except RecursionError:
+        raise _fail("is nested too deeply to be read as YAML.") from None
+    except Exception:
+        # PyYAML lets ValueError, KeyError and others out of malformed values
+        # (e.g. "!!int x"), and their text quotes the file.
+        raise _fail("is not valid YAML.") from None
 
     devices = data.get("devices") if isinstance(data, dict) else None
     if not isinstance(devices, list):

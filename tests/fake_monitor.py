@@ -2,8 +2,9 @@
 
 FAKE_PLAN names a JSON file holding a list of runs; each child start takes the
 next one (counted in FAKE_PLAN + ".n"). A run is
-{"lines": [...], "exit": int, "sleep": seconds, "on_term": "exit" | "ignore"}.
-Lines are printed first, then the child sleeps, then exits.
+{"lines": [...], "exit": int, "sleep": seconds, "on_term": "exit" | "ignore",
+"signal": int}. Lines are printed first, then the child sleeps, then exits (or
+sends itself "signal").
 """
 
 import json
@@ -42,4 +43,6 @@ for line in run.get("lines", []):
 deadline = time.monotonic() + run.get("sleep", 0)
 while time.monotonic() < deadline:
     time.sleep(0.01)
+if "signal" in run:
+    os.kill(os.getpid(), run["signal"])
 sys.exit(run.get("exit", 0))

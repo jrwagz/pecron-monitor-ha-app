@@ -413,10 +413,13 @@ def test_written_file_is_0600_even_over_0644(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["out.yaml"]
 
 
-def test_config_error_carries_warnings():
-    e = ConfigError(["bad"], ["careful"])
-    assert e.errors == ["bad"] and e.warnings == ["careful"]
-    assert ConfigError(["x"]).warnings == []
+def test_failed_write_removes_temp_file_and_keeps_old_config(tmp_path):
+    path = tmp_path / "out.yaml"
+    path.write_text("old")
+    with pytest.raises(yaml.representer.RepresenterError):
+        cfg.write_config({"a": object()}, str(path))  # not representable as YAML
+    assert [p.name for p in tmp_path.iterdir()] == ["out.yaml"]
+    assert path.read_text() == "old"
 
 
 def test_load_options(tmp_path):
