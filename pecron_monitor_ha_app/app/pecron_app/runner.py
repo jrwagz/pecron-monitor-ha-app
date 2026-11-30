@@ -8,12 +8,9 @@ and restarts it with increasing delays until asked to stop.
 
 from __future__ import annotations
 
-import logging
 import os
-import re
 import signal
 import subprocess
-import sys
 import threading
 import time
 import traceback
@@ -24,6 +21,7 @@ from typing import TextIO
 from . import config as cfg
 from .broker import MqttUnavailable, resolve_mqtt
 from .config import ConfigError, normalize_device_key
+from .output import LIBRARY_LINE, Output, attach_logging
 from .tsl import load_tsl
 
 OPTIONS_PATH = "/data/options.json"
@@ -40,88 +38,6 @@ STOP_GRACE = 10  # seconds the child gets after SIGTERM before SIGKILL
 
 READY_MARKER = "Published Home Assistant discovery configs"
 LOGIN_REJECTED_MARKER = "Login failed (code"
-
-# Option log_level -> lowest Python level shown. "notice" has no Python
-# equivalent: library lines then behave as at "warning".
-THRESHOLDS = {
-    "trace": logging.DEBUG,
-    "debug": logging.DEBUG,
-    "info": logging.INFO,
-    "notice": logging.WARNING,
-    "warning": logging.WARNING,
-    "error": logging.ERROR,
-    "fatal": logging.CRITICAL,
-}
-_LIBRARY_LINE = re.compile(r"^\d\d:\d\d:\d\d (DEBUG|INFO|WARNING|ERROR|CRITICAL) (.*)$")
-
-
-class Output:
-    """Writes app and library lines in one format, redacted and level-filtered."""
-
-    def __init__(self, log_level: str = "info", stream: TextIO | None = None):
-        self.threshold = THRESHOLDS.get(log_level, logging.INFO)
-        self.stream = stream or sys.stdout
-        self.secrets: list[str] = []
-        self._show_unlevelled = True  # decision of the previous library line
-
-    def add_secrets(self, *values: str | None) -> None:
-        # Also the trimmed form: validate() trims email and auth keys before the
-        # library sees (and may log) them.
-        new = {form for v in values if v for form in (v, v.strip()) if form} | set(self.secrets)
-        # Longest first, so a secret containing another is replaced whole.
-        self.secrets = sorted(new, key=len, reverse=True)
-
-    def redact(self, text: str) -> str:
-        for secret in self.secrets:
-            text = text.replace(secret, "***")
-        return text
-
-    def _write(self, line: str) -> None:
-        self.stream.write(self.redact(line) + "\n")
-        self.stream.flush()
-
-    def log(self, level: int, message: str, always: bool = False) -> None:
-        if always or level >= self.threshold:
-            stamp = time.strftime("%H:%M:%S")
-            self._write(f"{stamp} {logging.getLevelName(level)} {message}")
-
-    def info(self, message: str) -> None:
-        self.log(logging.INFO, message)
-
-    def warning(self, message: str, always: bool = False) -> None:
-        self.log(logging.WARNING, message, always)
-
-    def error(self, message: str) -> None:
-        self.log(logging.ERROR, message, always=True)
-
-    def new_child(self) -> None:
-        """Unlevelled lines before a new child's first levelled line are shown."""
-        self._show_unlevelled = True
-
-    def library(self, line: str) -> None:
-        match = _LIBRARY_LINE.match(line)
-        if match:
-            self._show_unlevelled = logging.getLevelName(match[1]) >= self.threshold
-        if self._show_unlevelled:
-            self._write(line)
-
-
-class _OutputHandler(logging.Handler):
-    """Routes the package's ``logging`` calls (e.g. in broker) through Output."""
-
-    def __init__(self, output: Output):
-        super().__init__()
-        self.output = output
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.output.log(record.levelno, record.getMessage())
-
-
-def _attach_logging(output: Output) -> None:
-    logger = logging.getLogger("pecron_app")
-    logger.handlers[:] = [_OutputHandler(output)]
-    logger.setLevel(logging.DEBUG)
-    logger.propagate = False
 
 
 def _secrets(options: dict, environ: Mapping[str, str]) -> list[str | None]:
@@ -149,16 +65,23 @@ def _open(options_path: str, environ: Mapping[str, str], stream: TextIO | None):
         return None
     output = Output(options.get("log_level", "info"), stream)
     output.add_secrets(*_secrets(options, environ))
-    _attach_logging(output)
+    attach_logging(output)
     return output, options
 
 
-def _load_tsl(setup_path: str) -> tuple[dict | None, list[str]]:
-    """Load the setup file; return (tsl or None, file errors)."""
+def _validate(options: dict, setup_path: str) -> tuple[dict | None, list[str], list[str]]:
+    """Load the setup file and validate; return (tsl or None, warnings, errors).
+
+    File errors come first.
+    """
     try:
-        return load_tsl(setup_path), []
+        tsl, errors = load_tsl(setup_path), []
     except ConfigError as e:
-        return None, e.errors
+        tsl, errors = None, e.errors
+    try:
+        return tsl, cfg.validate(options, tsl), errors
+    except ConfigError as e:
+        return tsl, e.warnings, errors + e.errors
 
 
 def _report_errors(output: Output, errors: Sequence[str]) -> None:
@@ -192,13 +115,7 @@ def _report_crash(output: Output) -> None:
 
 
 def _check(output: Output, options: dict, setup_path: str) -> int:
-    tsl, errors = _load_tsl(setup_path)
-    warnings: list[str] = []
-    try:
-        warnings = cfg.validate(options, tsl)
-    except ConfigError as e:
-        errors += e.errors
-        warnings = e.warnings
+    tsl, warnings, errors = _validate(options, setup_path)
     for message in warnings:
         output.warning(message)
     if errors:
@@ -274,11 +191,8 @@ class Runner:
         """Load, validate, resolve the broker, write the library config."""
         options = cfg.load_options(self.options_path)
         self.output.add_secrets(*_secrets(options, self.environ))
-        tsl, errors = _load_tsl(self.setup_path)
-        try:
-            cfg.validate(options, tsl)  # pecron-check already printed the warnings
-        except ConfigError as e:
-            raise ConfigError(errors + e.errors) from None
+        # pecron-check already printed the warnings.
+        tsl, _, errors = _validate(options, self.setup_path)
         if errors:
             raise ConfigError(errors)
         if not self._bannered:
@@ -322,7 +236,7 @@ class Runner:
         assert child.stdout is not None
         for raw in child.stdout:
             line = raw.rstrip("\n")
-            match = _LIBRARY_LINE.match(line)
+            match = LIBRARY_LINE.match(line)
             if match:
                 in_traceback = False
                 if match[1] in ("ERROR", "CRITICAL"):
