@@ -11,7 +11,7 @@
 set -euo pipefail
 
 image=${1:?usage: tests/smoke/run.sh <image>}
-mosquitto=eclipse-mosquitto:2.0.22
+mosquitto=eclipse-mosquitto:2.0.23
 run_seconds=60
 
 id=pecron-smoke-$$
