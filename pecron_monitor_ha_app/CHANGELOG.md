@@ -4,6 +4,14 @@ All notable changes to this app are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A setup file that is nested too deeply or holds a malformed value is reported
+  as a setup file error instead of an unexpected error, which could print part
+  of the file in the log.
+
 ## [0.1.0] - 2026-11-25
 
 ### Added

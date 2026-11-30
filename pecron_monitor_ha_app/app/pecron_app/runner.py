@@ -200,7 +200,16 @@ class Runner:
             self._bannered = True
         mqtt = resolve_mqtt(options, self.environ)
         self.output.add_secrets(mqtt.password)
-        cfg.write_config(cfg.build_library_config(options, mqtt, tsl), self.config_path)
+        try:
+            cfg.write_config(cfg.build_library_config(options, mqtt, tsl), self.config_path)
+        except RecursionError:
+            # Writing YAML recurses deeper than reading it: only tsl_cache can be that deep.
+            raise ConfigError(
+                [
+                    f"Setup file {cfg.setup_file_location()}: a tsl_cache is nested too deeply "
+                    "to be written to the library config."
+                ]
+            ) from None
         return options, cfg.library_args(options, self.config_path)
 
     def _banner(self, options: dict) -> None:

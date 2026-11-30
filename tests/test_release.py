@@ -97,10 +97,11 @@ def test_after_a_release_the_version_must_increase(repo, capsys):
     assert release.main(["validate", "0.2.0"], repo, registry()) == 0
 
 
-def test_lower_version_is_refused(repo):
+def test_lower_version_is_refused(repo, capsys):
     config = repo / release.CONFIG
     config.write_text('version: "0.3.0"\n')
     assert release.main(["validate", "0.2.0"], repo, registry()) == 1
+    assert "0.2.0 must be at least the version" in capsys.readouterr().err
 
 
 def test_existing_git_tag_is_refused(repo, capsys):
@@ -120,17 +121,25 @@ def test_heading_must_match_the_whole_version(repo):
 
 
 @pytest.mark.parametrize(
-    "run",
+    "run,message",
     [
-        registry(returncode=0),
-        registry(stderr="denied: permission_denied"),
-        registry(stderr="dial tcp: i/o timeout"),
+        (registry(returncode=0), "is already published"),
+        (registry(stderr="denied: permission_denied"), "could not check"),
+        (registry(stderr="dial tcp: i/o timeout"), "could not check"),
     ],
     ids=["published", "denied", "network"],
 )
-def test_manifest_check_fails_closed(repo, run):
+def test_manifest_check_fails_closed(repo, capsys, run, message):
     assert release.main(["validate", "0.2.0"], repo, run) == 1
+    assert message in capsys.readouterr().err
     assert release.main(["manifest-absent", "0.2.0"], repo, run) == 1
+    assert message in capsys.readouterr().err
+
+
+def test_missing_docker_fails_closed(repo, capsys, monkeypatch):
+    monkeypatch.setenv("PATH", str(repo))  # no docker binary on it
+    assert release.main(["manifest-absent", "0.2.0"], repo) == 1
+    assert "docker" in capsys.readouterr().err
 
 
 def test_manifest_unknown_means_absent(repo):
