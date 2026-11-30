@@ -34,7 +34,7 @@ repository is under the [MIT License](LICENSE).
 
 ## Development
 
-CI uses Python 3.14. From the repository root, set up an environment, install
+CI uses Python 3.15. From the repository root, set up an environment, install
 the pinned pecron-monitor library and run the tests:
 
 ```bash

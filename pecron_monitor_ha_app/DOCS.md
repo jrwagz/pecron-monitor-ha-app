@@ -395,6 +395,8 @@ delete it if your mode does not need it.
 | `cannot be read (...)` | Replace the file; check it is a normal file |
 | `is not UTF-8 text.` | Save it as plain UTF-8 text |
 | `is not valid YAML at line ...` | Fix the indentation or syntax there, or copy the wizard's file again |
+| `is not valid YAML.` | A value is malformed: copy the wizard's file again |
+| `is nested too deeply to be read as YAML.` or `a tsl_cache is nested too deeply to be written to the library config.` | Run the wizard again and copy the file or block unchanged |
 | `has no devices list.` | Use the file written by `pecron-monitor --setup` |
 | `devices entry ... has no text device_key.` | Give each entry a `device_key` in quotes |
 | `device key ... is listed more than once.` | Remove the duplicate entry |
@@ -443,10 +445,11 @@ The log shows `Login rejected (result=...)` for the local connection. Copy
   reservation) and Home Assistant can reach that network.
 - Cloud: look for `not found or not bound` (check the device key; that device
   gets no entities), `OFFLINE (device may not be connected to WiFi/internet)`
-  or `No valid devices found`. The `OFFLINE` warning can appear at startup for a
-  unit that is online: ignore it if values arrive, otherwise check the unit in
-  the Pecron app. A `code 4007` warning ("device is not bound") can also be
-  ignored while data still arrives.
+  or `No valid devices found`. The `OFFLINE` warning can appear for a unit that
+  is online, at startup and again at each cloud re-login (about every 2 hours):
+  ignore it if values arrive, otherwise check the unit in the Pecron app. A
+  `code 4007` warning ("device is not bound") can also be ignored while data
+  still arrives.
 - `code 4026` or `Insufficient resources`: the [cloud quota](#cloud-quota) is
   used up. Raise the poll interval and restart; the limit resets at 00:00 UTC.
 - Devices that flap between values and unavailable: raise **Unavailable after**.
