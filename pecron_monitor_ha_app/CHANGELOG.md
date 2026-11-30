@@ -6,6 +6,23 @@ All notable changes to this app are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
+### Changed
+
+- pecron-monitor updated from v0.8.4 to
+  [v0.8.5](https://github.com/attractify-logan/pecron-monitor/releases/tag/v0.8.5).
+- Renewing the cloud login (about every 2 hours) refreshes only the token and
+  reconnects to the cloud. Devices are no longer discovered and local
+  connections no longer set up again. If a local connection could not be set up
+  at startup, restart the app.
+- Documentation updated for pecron-monitor v0.8.5.
+
+### Fixed
+
+- No more false `OFFLINE` warnings for units that are online. If the status is
+  unavailable, the log shows an `online status unknown` message instead.
+
 ## [0.2.0] - 2026-11-29
 
 ### Changed
