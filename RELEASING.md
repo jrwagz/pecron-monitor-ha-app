@@ -46,7 +46,7 @@ automatically. Describe the action to take in the changelog.
 
 ```yaml
 breaking_versions:
-  - "0.2.0"
+  - "X.Y.Z"
 ```
 
 ## Changes to `config.yaml` are visible before a release
