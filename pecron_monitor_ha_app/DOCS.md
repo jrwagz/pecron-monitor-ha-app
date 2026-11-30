@@ -2,7 +2,7 @@
 
 Monitor and control Pecron portable power stations in Home Assistant. The app
 runs [pecron-monitor](https://github.com/attractify-logan/pecron-monitor)
-v0.8.4 and creates MQTT discovery entities for each of your units.
+v0.8.5 and creates MQTT discovery entities for each of your units.
 
 This is an unofficial community project. It is not affiliated with, endorsed by
 or supported by Pecron.
@@ -116,14 +116,14 @@ mkdir pecron-setup
 cd pecron-setup
 python3 -m venv venv
 source venv/bin/activate
-pip install https://github.com/attractify-logan/pecron-monitor/archive/refs/tags/v0.8.4.tar.gz
+pip install https://github.com/attractify-logan/pecron-monitor/archive/refs/tags/v0.8.5.tar.gz
 pecron-monitor --version
 ```
 
 On Windows (not tested), use `py -m venv venv` and `venv\Scripts\activate` in
 place of the `python3` and `source` lines.
 
-The last command should print `pecron-monitor 0.8.4`. Then run the wizard:
+The last command should print `pecron-monitor 0.8.5`. Then run the wizard:
 
 ```bash
 pecron-monitor --setup
@@ -283,7 +283,7 @@ configuration options**. A dash means no default. Restart the app after saving.
 
 ### Models and product keys
 
-From the pecron-monitor v0.8.4 documentation. Product keys differ between
+From the pecron-monitor v0.8.5 documentation. Product keys differ between
 sources, so **the value the setup wizard gives you is authoritative**.
 Automatic and the cloud modes correct a wrong product key from your account's
 device list; **Local only does not check or correct it**. A wrong device key is
@@ -428,8 +428,10 @@ MQTT broker settings:
   account.` and the app retries every 300 s.
 - Automatic with local details for every device: the app **keeps running** on
   the local network and logs `Cloud login failed (...), falling back to offline
-  mode`, then `Cloud retry failed: ...`. An unreachable cloud produces the same
-  messages; the text in brackets says which. Correct the options and restart.
+  mode` at startup, or `Cloud token refresh failed (...), falling back to offline
+  mode` while running, then `Cloud retry failed: ...`. An unreachable cloud
+  produces the same messages; the text of the error says which. Correct the
+  options and restart.
 
 ### Wrong local auth key
 
@@ -445,11 +447,10 @@ The log shows `Login rejected (result=...)` for the local connection. Copy
   reservation) and Home Assistant can reach that network.
 - Cloud: look for `not found or not bound` (check the device key; that device
   gets no entities), `OFFLINE (device may not be connected to WiFi/internet)`
-  or `No valid devices found`. The `OFFLINE` warning can appear for a unit that
-  is online, at startup and again at each cloud re-login (about every 2 hours):
-  ignore it if values arrive, otherwise check the unit in the Pecron app. A
-  `code 4007` warning ("device is not bound") can also be ignored while data
-  still arrives.
+  or `No valid devices found`. `OFFLINE` means the Pecron cloud reports the unit
+  offline: check its power and Wi-Fi, and its status in the Pecron app. A
+  `code 4007` warning ("device is not bound") can be ignored while data still
+  arrives.
 - `code 4026` or `Insufficient resources`: the [cloud quota](#cloud-quota) is
   used up. Raise the poll interval and restart; the limit resets at 00:00 UTC.
 - Devices that flap between values and unavailable: raise **Unavailable after**.
