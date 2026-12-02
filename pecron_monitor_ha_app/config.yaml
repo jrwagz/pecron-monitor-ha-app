@@ -1,5 +1,5 @@
 name: "Pecron Monitor HA App"
-version: "0.3.0"
+version: "0.4.0"
 image: ghcr.io/jrwagz/pecron-monitor-ha-app
 slug: pecron_monitor_ha_app
 description: >-
