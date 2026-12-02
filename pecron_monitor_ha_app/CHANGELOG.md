@@ -6,6 +6,33 @@ All notable changes to this app are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-01
+
+### Changed
+
+- pecron-monitor updated from v0.8.5 to
+  [v0.8.6](https://github.com/attractify-logan/pecron-monitor/releases/tag/v0.8.6).
+- Status log lines now name the device, for example
+  `[F1000LFP (AABBCCDDEEFF)]`. The device key is not redacted, so remove it
+  before sharing a log.
+- A failed local connection, or an empty read from a unit, is logged at
+  `warning` instead of `debug`. Expect more warnings in Local only mode when a
+  unit is unreachable.
+- Documentation updated for pecron-monitor v0.8.6.
+
+### Fixed
+
+- E1000LFP: the **AC Charging Power Setting** select now offers the unit's real four
+  steps (25%, 50%, 75%, 100%) instead of the 10% steps of another model.
+  Automations that select other values, such as 10% or 60%, no longer match
+  and must be updated. An invalid value is logged and ignored.
+- With several units on the local network, they are now polled at the same
+  time and each polling cycle is paced correctly, so cycles are shorter and
+  steadier.
+- Control changes over the local network and Bluetooth are now encoded
+  correctly. The app waits up to 8 seconds for the unit to confirm a change and
+  reports it as failed if the unit rejects it or does not answer.
+
 ## [0.3.0] - 2026-11-30
 
 ### Changed
