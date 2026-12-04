@@ -117,10 +117,10 @@ subsections. The release workflow refuses any other layout.
 1. Add a `## [X.Y.Z]` or `## [X.Y.Z.N]` section to the top of
    [`pecron_monitor_ha_app/CHANGELOG.md`](pecron_monitor_ha_app/CHANGELOG.md),
    below `## [Unreleased]`, in a pull request. Leave `version` in `config.yaml`
-   alone. For a pecron-monitor update, write the `### pecron-monitor` part
-   first, from the upstream release notes: read every release since the
-   previous pin, describe what users notice, and link them. Then write the
-   `### App` part.
+   alone. For a pecron-monitor update, the
+   [update pull request](#pecron-monitor-updates) already holds the section:
+   edit its `### pecron-monitor` part to describe what users notice, and add an
+   `### App` part if needed.
 
    **Merging it starts the release.** The
    [Auto release workflow](.github/workflows/auto-release.yaml) runs on every
@@ -158,6 +158,30 @@ Two side effects of the automatic start:
 - A changelog change merged while that version's release is still running
   queues a second run. Its `validate` job fails, because the tag exists or the
   image is published. That failed run is harmless.
+
+## pecron-monitor updates
+
+The [pecron-monitor update workflow](.github/workflows/library-update.yaml)
+checks the [upstream releases](https://github.com/attractify-logan/pecron-monitor/releases)
+every hour. When there is a release newer than the Dockerfile pin, it opens a
+pull request from the branch `pecron-monitor/vX.Y.Z`. That pull request updates
+`ARG PECRON_MONITOR_VERSION` and `ARG PECRON_MONITOR_SHA`, and adds a
+`## [X.Y.Z]` changelog section generated from the upstream release notes of
+every release since the previous pin. The generated text is a starting point:
+edit it to describe what users notice before merging. Merging it starts the
+release (see [Steps](#steps)).
+
+- To check now instead of waiting: `gh workflow run library-update.yaml`.
+- When a newer upstream release appears, its pull request supersedes the open
+  one. The old pull request is closed, unless it has commits from someone other
+  than the workflow; then it only gets a comment.
+- A closed update pull request is not offered again. Reopen it to take that
+  version.
+- If an open update pull request has no checks, start them:
+  `gh workflow run ci.yaml --ref pecron-monitor/vX.Y.Z`.
+- GitHub may disable scheduled workflows in a public repository after 60 days
+  without repository activity, and emails before it does. Re-enable the
+  workflow under *Actions*.
 
 ## `breaking_versions`
 
