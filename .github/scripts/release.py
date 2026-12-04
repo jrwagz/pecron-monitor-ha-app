@@ -8,6 +8,8 @@ release.py validate VERSION         every precondition of a release
 release.py manifest-absent VERSION  refuse once the release manifest is published
 release.py notes VERSION            print the changelog section
 release.py bump VERSION             set version (and image) in config.yaml
+release.py pending                  print the top changelog version if it can be
+                                    released next, otherwise nothing
 """
 
 from __future__ import annotations
@@ -184,10 +186,35 @@ def git_tags(root: Path) -> list[str]:
     return result.stdout.split()
 
 
+def pending(changelog: str, current: str, tags: list[str]) -> str | None:
+    """Return the top changelog version if check_order allows releasing it."""
+    headings = re.finditer(r"^## \[?([^\]\s]+)\]?(?:[ \t].*)?$", changelog, re.MULTILINE)
+    candidate = next((h[1] for h in headings if h[1].lower() != "unreleased"), None)
+    if candidate is None:
+        return None
+    try:
+        parse(candidate)
+        check_order(candidate, current, tags)
+    except ReleaseError:
+        return None
+    return candidate
+
+
 def main(argv: list[str], root: Path = ROOT, run: Callable = subprocess.run) -> int:
     commands = ("validate", "manifest-absent", "notes", "bump")
+    if argv == ["pending"]:
+        try:
+            current = config_version((root / CONFIG).read_text(encoding="utf-8"))
+            changelog = (root / CHANGELOG).read_text(encoding="utf-8")
+            version = pending(changelog, current, git_tags(root))
+        except (ReleaseError, OSError, subprocess.CalledProcessError) as e:
+            print(f"::error::{e}", file=sys.stderr)
+            return 1
+        if version:
+            print(version)
+        return 0
     if len(argv) != 2 or argv[0] not in commands:
-        print(f"usage: release.py {'|'.join(commands)} VERSION", file=sys.stderr)
+        print(f"usage: release.py {'|'.join(commands)} VERSION | pending", file=sys.stderr)
         return 2
     command, version = argv
     try:

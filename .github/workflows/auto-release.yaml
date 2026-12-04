@@ -1,0 +1,32 @@
+name: Auto release
+
+# Merging a new changelog section to main starts its release. A workflow
+# dispatched with GITHUB_TOKEN runs, unlike other events it creates.
+on:
+  push:
+    branches: [main]
+    paths: [pecron_monitor_ha_app/CHANGELOG.md]
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    name: Start the release
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # tags, for pending
+          persist-credentials: false
+      - name: Start the release of a new changelog section
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version=$(python3 .github/scripts/release.py pending)
+          if [ -z "$version" ]; then echo "Nothing to release."; exit 0; fi
+          gh workflow run release.yaml --ref main -f version="$version"
+          echo "Started the release of $version."

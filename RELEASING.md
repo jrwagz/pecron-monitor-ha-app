@@ -11,6 +11,39 @@ A published version never changes. To fix a release, publish a new version.
 
 - In the repository settings, under *Actions > General*, enable
   **Allow GitHub Actions to create and approve pull requests**.
+- Protect `main` so that only changes the maintainer made or approved reach it.
+  Workflows with write access could otherwise push to `main` and start a
+  release. [`.github/CODEOWNERS`](.github/CODEOWNERS) makes the maintainer the
+  owner of every file (a bot cannot be a code owner), and the `main` ruleset
+  (id 28055561) requires a code owner's approval. A workflow's approval does
+  not count. The maintainer, a repository admin, merges their own pull
+  requests through the ruleset's pull-request-only bypass, and cannot push to
+  `main` directly. `PUT` replaces the whole rule list, so it repeats the two
+  existing rules:
+
+  ```bash
+  gh api -X PUT repos/jrwagz/pecron-monitor-ha-app/rulesets/28055561 --input - <<'EOF'
+  {
+    "rules": [
+      {"type": "deletion"},
+      {"type": "non_fast_forward"},
+      {"type": "pull_request", "parameters": {
+        "required_approving_review_count": 1,
+        "require_code_owner_review": true,
+        "dismiss_stale_reviews_on_push": true,
+        "require_last_push_approval": false,
+        "required_review_thread_resolution": false
+      }}
+    ],
+    "bypass_actors": [
+      {"actor_type": "RepositoryRole", "actor_id": 5, "bypass_mode": "pull_request"}
+    ]
+  }
+  EOF
+  ```
+
+  `require_last_push_approval` stays off so that the maintainer can approve an
+  update pull request after editing it.
 - Before merging the **first** release pull request, make the container
   packages public (*Profile > Packages > package > Package settings > Change
   visibility*): `pecron-monitor-ha-app`, `amd64-pecron-monitor-ha-app` and
@@ -81,14 +114,24 @@ subsections. The release workflow refuses any other layout.
 
 ## Steps
 
-1. On `main`, add a `## [X.Y.Z]` or `## [X.Y.Z.N]` section to
-   [`pecron_monitor_ha_app/CHANGELOG.md`](pecron_monitor_ha_app/CHANGELOG.md)
-   and merge it. Leave `version` in `config.yaml` alone. For a pecron-monitor
-   update, write the `### pecron-monitor` part first, from the upstream release
-   notes: read every release since the previous pin, describe what users
-   notice, and link them. Then write the `### App` part.
-2. Run the workflow from `main`: *Actions > Release > Run workflow*, or
-   `gh workflow run release.yaml --ref main -f version=0.8.7`.
+1. Add a `## [X.Y.Z]` or `## [X.Y.Z.N]` section to the top of
+   [`pecron_monitor_ha_app/CHANGELOG.md`](pecron_monitor_ha_app/CHANGELOG.md),
+   below `## [Unreleased]`, in a pull request. Leave `version` in `config.yaml`
+   alone. For a pecron-monitor update, write the `### pecron-monitor` part
+   first, from the upstream release notes: read every release since the
+   previous pin, describe what users notice, and link them. Then write the
+   `### App` part.
+
+   **Merging it starts the release.** The
+   [Auto release workflow](.github/workflows/auto-release.yaml) runs on every
+   push to `main` that changes the changelog. It starts the Release workflow
+   for the top version section, unless that version is already tagged or is
+   lower than `version` in `config.yaml`. Its log says either
+   `Started the release of VERSION.` or `Nothing to release.`
+2. The Release workflow can also be started by hand from `main`: *Actions >
+   Release > Run workflow*, or
+   `gh workflow run release.yaml --ref main -f version=0.8.7`. Do this to retry
+   after a failure, or when the automatic start did not happen.
 
    It stops before building unless the version:
 
@@ -103,10 +146,18 @@ subsections. The release workflow refuses any other layout.
    It then runs the CI checks, including the smoke test, before it pushes
    anything.
 3. Review the pull request "Release VERSION to users". It sets `version` and, the
-   first time, `image`. Add `breaking_versions` now if needed (see below).
-4. Workflows do not start on a pull request opened by GitHub Actions. **Close
-   and reopen it** to run CI.
-5. Merge it. Home Assistant offers the update to users.
+   first time, `image`. Add `breaking_versions` now if needed (see below). The
+   Release workflow starts CI on its branch.
+4. Merge it. Home Assistant offers the update to users.
+
+Two side effects of the automatic start:
+
+- While the top version section is untagged, for example after a failed
+  release, any later push to `main` that changes the changelog starts that
+  release again.
+- A changelog change merged while that version's release is still running
+  queues a second run. Its `validate` job fails, because the tag exists or the
+  image is published. That failed run is harmless.
 
 ## `breaking_versions`
 
