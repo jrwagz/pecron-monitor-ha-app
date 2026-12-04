@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: Version to release, for example 0.2.0
+        description: Version to release, for example 0.8.7
         required: true
         type: string
 
@@ -141,12 +141,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           python3 .github/scripts/release.py notes "$VERSION" > "$RUNNER_TEMP/notes.md"
-          flags=()
-          if [[ "$VERSION" == *-* ]]; then
-            flags+=(--prerelease)
-          fi
           gh release create "v$VERSION" --target "$GITHUB_SHA" --title "v$VERSION" \
-            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
+            --notes-file "$RUNNER_TEMP/notes.md" --latest
 
   pull-request:
     name: Open the version pull request

@@ -30,22 +30,50 @@ CHANGELOG = """# Changelog
 """
 
 
-def registry(returncode=1, stderr=None):
+FORMAT = "is not an app version"
+SEQUENCE = "the next release"
+
+
+def registry(returncode=1, stderr=None, published=None):
+    """Answer every ref the same, or, with published, "not found" for any other tag."""
+
     def run(args, **_kwargs):
-        text = f"ERROR: {args[-1]}: not found\n" if stderr is None else stderr
+        ref = args[-1]
+        if published is not None:
+            found = ref.rsplit(":", 1)[1] in published
+            return subprocess.CompletedProcess(
+                args, 0 if found else 1, "", f"ERROR: {ref}: not found\n"
+            )
+        text = f"ERROR: {ref}: not found\n" if stderr is None else stderr
         return subprocess.CompletedProcess(args, returncode, "", text)
 
     return run
+
+
+def section(version, body="### App\n\n- Changed.\n"):
+    return f"## [{version}] - 2027-01-01\n\n{body}\n"
+
+
+RELEASED = ["0.8.7", "0.8.7.1", "0.8.7.2", "0.8.7.10", "0.8.8", "0.8.8.1"]
 
 
 @pytest.fixture
 def repo(tmp_path):
     app = tmp_path / "pecron_monitor_ha_app"
     app.mkdir()
-    (app / "config.yaml").write_text('name: x\nversion: "0.1.0"\nslug: x\n')
-    (app / "CHANGELOG.md").write_text(CHANGELOG)
+    (app / "config.yaml").write_text('name: x\nversion: "0.5.0"\nslug: x\n')
+    (app / "CHANGELOG.md").write_text(
+        "# Changelog\n\n## [Unreleased]\n\n" + "".join(section(v) for v in RELEASED)
+    )
+    pin(tmp_path, "v0.8.7")
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     return tmp_path
+
+
+def pin(repo, version):
+    (repo / release.DOCKERFILE).write_text(
+        f"FROM x\nARG PECRON_MONITOR_VERSION={version}\nARG PECRON_MONITOR_SHA=abc\n"
+    )
 
 
 def tag(repo, name):
@@ -57,67 +85,181 @@ def tag(repo, name):
     subprocess.run([*git, "-c", "tag.gpgsign=false", "tag", name], check=True)
 
 
-@pytest.mark.parametrize("version", ["0.1.0", "10.20.30", "1.0.0-rc.1", "1.0.0-alpha-2"])
-def test_semver_accepted(version):
+@pytest.mark.parametrize("version", ["0.8.7", "0.8.7.1", "0.8.7.10", "10.20.30"])
+def test_version_accepted(version):
     release.parse(version)
 
 
 @pytest.mark.parametrize(
-    "version", ["", "1.0", "v1.0.0", "01.0.0", "1.0.0+build", "1.0.0-01", "1.0.0-", "1.0.0\n"]
+    "version",
+    [
+        "",
+        "1.0",
+        "v1.0.0",
+        "01.0.0",
+        "1.0.0+build",
+        "1.0.0\n",
+        "0.8.7-1",
+        "0.8.7.0",
+        "0.8.7.01",
+        "0.8.7-rc.1",
+        "0.8.7.1.1",
+    ],
 )
-def test_semver_rejected(version):
-    with pytest.raises(release.ReleaseError):
+def test_version_rejected(version):
+    with pytest.raises(release.ReleaseError, match=FORMAT):
         release.parse(version)
 
 
-def test_precedence_follows_semver():
-    ordered = [
-        "1.0.0-1",
-        "1.0.0-alpha",
-        "1.0.0-alpha.1",
-        "1.0.0-beta.2",
-        "1.0.0-beta.11",
-        "1.0.0",
-        "1.0.1",
-        "1.2.0",
-        "1.10.0",
-        "2.0.0",
-    ]
+@pytest.mark.parametrize("version", ["0.8.7-1", "0.8.7.0"])
+def test_validate_refuses_the_format(repo, capsys, version):
+    assert release.main(["validate", version], repo, registry()) == 1
+    assert FORMAT in capsys.readouterr().err
+
+
+def test_release_order():
+    ordered = ["0.5.0", "0.8.7", "0.8.7.1", "0.8.7.2", "0.8.7.10", "0.8.8", "0.10.0"]
     assert sorted(reversed(ordered), key=release.parse) == ordered
 
 
+def test_version_must_match_the_pin(repo, capsys):
+    assert release.main(["validate", "0.8.8"], repo, registry()) == 1
+    err = capsys.readouterr().err
+    assert "0.8.8 does not match pecron-monitor v0.8.7" in err
+    assert release.DOCKERFILE in err
+
+
+def test_missing_pin_is_refused(repo, capsys):
+    (repo / release.DOCKERFILE).write_text("FROM x\n")
+    assert release.main(["validate", "0.8.7"], repo, registry()) == 1
+    assert "no 'ARG PECRON_MONITOR_VERSION=' line" in capsys.readouterr().err
+
+
+def test_missing_dockerfile_is_refused(repo, capsys):
+    (repo / release.DOCKERFILE).unlink()
+    assert release.main(["validate", "0.8.7"], repo, registry()) == 1
+    assert f"{release.DOCKERFILE} does not exist" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("previous", [None, "v0.5.0"])
+def test_first_release_of_a_library_version_is_plain(repo, capsys, previous):
+    if previous:
+        tag(repo, previous)
+    assert release.main(["validate", "0.8.7"], repo, registry(published=set())) == 0
+    assert release.main(["validate", "0.8.7.1"], repo, registry(published=set())) == 1
+    assert f"{SEQUENCE}{' after v0.5.0' if previous else ''} is 0.8.7, not 0.8.7.1" in (
+        capsys.readouterr().err
+    )
+
+
+def test_app_only_release_takes_the_next_build_number(repo, capsys):
+    tag(repo, "v0.8.7")
+    assert release.main(["validate", "0.8.7.1"], repo, registry(published=set())) == 0
+    assert release.main(["validate", "0.8.7.2"], repo, registry(published=set())) == 1
+    assert f"{SEQUENCE} after v0.8.7 is 0.8.7.1, not 0.8.7.2" in capsys.readouterr().err
+
+
+def test_build_number_may_skip_a_published_untagged_version(repo):
+    tag(repo, "v0.8.7")
+    assert release.main(["validate", "0.8.7.2"], repo, registry(published={"0.8.7.1"})) == 0
+
+
+def test_build_number_passes_nine(repo):
+    tag(repo, "v0.8.7.9")
+    assert release.main(["validate", "0.8.7.10"], repo, registry(published=set())) == 0
+
+
+def test_new_library_version_starts_plain(repo, capsys):
+    tag(repo, "v0.8.7.3")
+    pin(repo, "v0.8.8")
+    assert release.main(["validate", "0.8.8"], repo, registry(published=set())) == 0
+    assert release.main(["validate", "0.8.8.1"], repo, registry(published=set())) == 1
+    assert f"{SEQUENCE} after v0.8.7.3 is 0.8.8, not 0.8.8.1" in capsys.readouterr().err
+    assert release.main(["validate", "0.8.8.1"], repo, registry(published={"0.8.8"})) == 0
+
+
+def test_unclear_registry_answer_refuses_a_skip(repo, capsys):
+    tag(repo, "v0.8.7")
+
+    def run(args, **_kwargs):
+        if args[-1].endswith(":0.8.7.1"):
+            return subprocess.CompletedProcess(args, 1, "", "denied: permission_denied")
+        return registry(published=set())(args)
+
+    assert release.main(["validate", "0.8.7.2"], repo, run) == 1
+    assert f"could not check whether {release.IMAGE}:0.8.7.1 exists" in capsys.readouterr().err
+
+
 def test_first_release_may_equal_the_config_version(repo):
-    assert release.main(["validate", "0.1.0"], repo, registry()) == 0
+    (repo / release.CONFIG).write_text('version: "0.8.7"\n')
+    assert release.main(["validate", "0.8.7"], repo, registry()) == 0
 
 
 def test_after_a_release_the_version_must_increase(repo, capsys):
-    tag(repo, "v0.0.9")
-    assert release.main(["validate", "0.1.0"], repo, registry()) == 1
-    assert "greater than" in capsys.readouterr().err
-    assert release.main(["validate", "0.2.0"], repo, registry()) == 0
+    (repo / release.CONFIG).write_text('version: "0.8.7"\n')
+    tag(repo, "v0.5.0")
+    assert release.main(["validate", "0.8.7"], repo, registry()) == 1
+    assert "0.8.7 must be greater than the version" in capsys.readouterr().err
+    pin(repo, "v0.8.8")
+    assert release.main(["validate", "0.8.8"], repo, registry()) == 0
 
 
 def test_lower_version_is_refused(repo, capsys):
-    config = repo / release.CONFIG
-    config.write_text('version: "0.3.0"\n')
-    assert release.main(["validate", "0.2.0"], repo, registry()) == 1
-    assert "0.2.0 must be at least the version" in capsys.readouterr().err
+    (repo / release.CONFIG).write_text('version: "0.8.7.1"\n')
+    assert release.main(["validate", "0.8.7"], repo, registry()) == 1
+    assert "0.8.7 must be at least the version" in capsys.readouterr().err
 
 
 def test_existing_git_tag_is_refused(repo, capsys):
-    tag(repo, "v0.2.0")
-    assert release.main(["validate", "0.2.0"], repo, registry()) == 1
-    assert "already exists" in capsys.readouterr().err
+    tag(repo, "v0.8.7")
+    assert release.main(["validate", "0.8.7"], repo, registry()) == 1
+    assert "git tag v0.8.7 already exists" in capsys.readouterr().err
 
 
 def test_missing_changelog_heading_is_refused(repo, capsys):
-    assert release.main(["validate", "0.3.0"], repo, registry()) == 1
-    assert "heading" in capsys.readouterr().err
+    pin(repo, "v0.9.0")
+    assert release.main(["validate", "0.9.0"], repo, registry()) == 1
+    assert "has no '## [0.9.0]' heading" in capsys.readouterr().err
 
 
-def test_heading_must_match_the_whole_version(repo):
-    with pytest.raises(release.ReleaseError):
-        release.notes("## [0.2.0-rc.1]\n\n- x\n", "0.2.0")
+def test_heading_must_match_the_whole_version():
+    with pytest.raises(release.ReleaseError, match="heading"):
+        release.notes("## [0.8.7.10]\n\n- x\n", "0.8.7.1")
+
+
+LIBRARY = "### pecron-monitor v0.8.6 → v0.8.7\n\n- [v0.8.7](https://example.com)\n"
+APP = "### App\n\n- Changed.\n"
+
+
+def write_section(repo, body):
+    (repo / release.CHANGELOG).write_text(f"# Changelog\n\n{section('0.8.7', body)}")
+
+
+@pytest.mark.parametrize(
+    "body", [APP, LIBRARY, f"{LIBRARY}\n{APP}"], ids=["app", "library", "both"]
+)
+def test_layout_accepted(repo, body):
+    write_section(repo, body)
+    assert release.main(["validate", "0.8.7"], repo, registry()) == 0
+
+
+@pytest.mark.parametrize(
+    "body,message",
+    [
+        (f"{APP}\n{LIBRARY}", "at most once each, in that order"),
+        (f"{APP}\n{APP}", "at most once each, in that order"),
+        (LIBRARY.replace("→ v0.8.7", "→ v0.8.8"), "must end in v0.8.7"),
+        ("### Fixed\n\n- x\n", "'### Fixed' is not allowed"),
+        (f"{APP}\n#### x\n", "'#### x' is not allowed"),
+        ("- x\n", "must start with"),
+        (f"- x\n\n{APP}", "must start with"),
+    ],
+    ids=["order", "twice", "target", "fixed", "level-4", "no-heading", "bullet-first"],
+)
+def test_layout_refused(repo, capsys, body, message):
+    write_section(repo, body)
+    assert release.main(["validate", "0.8.7"], repo, registry()) == 1
+    assert message in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
@@ -130,7 +272,7 @@ def test_heading_must_match_the_whole_version(repo):
     ids=["published", "denied", "network"],
 )
 def test_manifest_check_fails_closed(repo, capsys, run, message):
-    assert release.main(["validate", "0.2.0"], repo, run) == 1
+    assert release.main(["validate", "0.8.7"], repo, run) == 1
     assert message in capsys.readouterr().err
     assert release.main(["manifest-absent", "0.2.0"], repo, run) == 1
     assert message in capsys.readouterr().err

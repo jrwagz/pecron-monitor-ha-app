@@ -1,10 +1,20 @@
 # Changelog
 
-All notable changes to this app are documented here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+All notable changes to this app are documented here. The format is based on
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are the
+bundled pecron-monitor version `X.Y.Z`, with `.N` added for app-only releases.
+In each release, library (pecron-monitor) changes are listed first, then app
+changes. Releases up to 0.5.0 used an independent version.
 
 ## [Unreleased]
+
+## [0.8.7] - 2026-12-04
+
+### App
+
+- The app version now follows the bundled pecron-monitor version: `0.8.7`
+  is pecron-monitor v0.8.7. App-only releases add a build number, such as
+  `0.8.7.1`. Nothing else changed since 0.5.0.
 
 ## [0.5.0] - 2026-12-04
 
