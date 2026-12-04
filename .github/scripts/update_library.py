@@ -42,11 +42,15 @@ _FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})")  # "```x``` y" is a code span
 _BULLET = re.compile(r"(?:[-*+]|[0-9]+\.)[ \t]+(.*)")
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x85  ]")
 _TICKS = re.compile(r"`+")
-# re.ASCII: GitHub still links a reference or mention right after a non-ASCII letter.
-_ISSUE = re.compile(r"(?<![\w/&])(?:#|(?i:GH)-)([0-9]+)\b", re.ASCII)
-_MENTION = re.compile(
-    r"(?<![\w/.])@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9_.-]+)?(?:@[A-Za-z0-9-]+)*", re.ASCII
+# GitHub links a reference or mention after anything but an ASCII letter or digit,
+# whatever Markdown suggests. URLs are matched first and kept whole.
+_URL = r"(?:https?://|www\.)[^\s<>()\[\]`]*"
+_REFERENCE = re.compile(
+    rf"(?P<url>{_URL})"
+    r"|(?<![A-Za-z0-9])(?:#|(?i:GH)-)(?P<issue>[0-9]+)(?![A-Za-z0-9])"
+    r"|(?<![A-Za-z0-9])(?P<mention>@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9_.-]+)?(?:@[A-Za-z0-9-]+)*)"
 )
+_IN_URL = re.compile(r"(?:://|www\.)[^\s<]*$")
 
 
 def bullets(body: str | None) -> list[str]:
@@ -79,8 +83,41 @@ def bullets(body: str | None) -> list[str]:
     return [f"- {p} {neutralize(_CONTROL.sub(' ', text).strip())}" for p, text in out]
 
 
+def _in_destination(before: str) -> bool:
+    """Whether a link destination or title opened by "](" is still open."""
+    start = before.rfind("](")
+    if start < 0:
+        return False
+    depth = 0
+    for char in before[start + 1 :]:
+        depth += {"(": 1, ")": -1}.get(char, 0)
+        if not depth:
+            return False
+    return True
+
+
+def _encode_url_ticks(text: str) -> str:
+    """Encode backticks that belong to a URL: GitHub does not read them as code."""
+    out, pos, opener = "", 0, 0
+    for run in _TICKS.finditer(text):
+        out += text[pos : run.start()]
+        pos = run.end()
+        if opener:  # inside a code span, only a run of the same length matters
+            opener = 0 if len(run[0]) == opener else opener
+            out += run[0]
+        elif _IN_URL.search(out) or _in_destination(out):
+            out += "%60" * len(run[0])
+        else:
+            n = len(run[0]) - (len(out) - len(out.rstrip("\\"))) % 2
+            later = (len(r[0]) for r in _TICKS.finditer(text, pos))
+            opener = n if n and n in later else 0
+            out += run[0]
+    return out + text[pos:]
+
+
 def neutralize(text: str) -> str:
     """Defuse references, mentions, HTML and images outside CommonMark code spans."""
+    text = _encode_url_ticks(text)
     runs = list(_TICKS.finditer(text))
     spans, unmatched, i = [], set(), 0
     while i < len(runs):
@@ -98,21 +135,23 @@ def neutralize(text: str) -> str:
     # Backticks around a mention must not pair with a stray backtick run.
     ticks = "`" * next(n for n in range(1, len(text) + 2) if n not in unmatched)
 
-    def code(m: re.Match) -> str:
+    def defuse(m: re.Match) -> str:
+        if m["url"]:
+            return m[0]
+        if m["issue"]:
+            return f"{UPSTREAM}#{m['issue']}"
         # A neighbouring backtick would lengthen the run; a backslash would escape it.
         before = " " if m.string[: m.start()].endswith(("`", "\\")) else ""
         after = " " if m.string.startswith("`", m.end()) else ""
-        return f"{before}{ticks}{m[0]}{ticks}{after}"
+        return f"{before}{ticks}{m['mention']}{ticks}{after}"
 
     def plain(start: int, end: int) -> str:
-        part = _ISSUE.sub(lambda m: f"{UPSTREAM}#{m[1]}", text[start:end])
-        # After _ISSUE, which skips "&#35;". "&#64;name" would render as a mention.
-        part = part.replace("&", "&amp;")
-        # Pad against the code spans on either side of this part too.
-        left, right = text[start - 1 : start], text[end : end + 1]
-        part = _MENTION.sub(code, left + part + right)[len(left) :]
-        part = part[: len(part) - len(right)]
-        return re.sub(r"!+\[", "[", part.replace("<", "&lt;"))
+        # One character of context, to pad and to judge what precedes a reference.
+        left, right = text[start - 1 : start] if start else "", text[end : end + 1]
+        part = _REFERENCE.sub(defuse, left + text[start:end] + right)
+        part = part[len(left) : len(part) - len(right)]
+        # "&#64;name" would render as a mention.
+        return re.sub(r"!+\[", "[", part.replace("&", "&amp;").replace("<", "&lt;"))
 
     out, pos = [], 0
     for start, end in spans:
