@@ -66,7 +66,7 @@ jobs:
       - name: Renovate config validator
         run: >-
           docker run --rm -v "$PWD:/repo" --workdir /repo
-          ghcr.io/renovatebot/renovate:45.11.2@sha256:29a7d71b6a5c5263919aa6e8bee740bbdfde7bb58d1dd16f9d1098edbc12628e
+          ghcr.io/renovatebot/renovate:45.15.1@sha256:0d37a781904ab1b7823111381afae912a12b669ea88ef7f63cd52fceb032158e
           renovate-config-validator --strict
       - name: ruff
         run: |
