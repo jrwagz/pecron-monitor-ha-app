@@ -43,14 +43,22 @@ _BULLET = re.compile(r"(?:[-*+]|[0-9]+\.)[ \t]+(.*)")
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x85  ]")
 _TICKS = re.compile(r"`+")
 # GitHub links a reference or mention after anything but an ASCII letter or digit,
-# whatever Markdown suggests. URLs are matched first and kept whole.
-_URL = r"(?:https?://|www\.)[^\s<>()\[\]`]*"
+# whatever Markdown suggests. A URL is kept whole only where GitHub is sure to
+# autolink it: at the start or after a space or "(", with a plain host name.
+_URL = (
+    r"(?<![^\s(])(?:https?://|www\.(?=[A-Za-z0-9-]+\.))"
+    r"[A-Za-z0-9][A-Za-z0-9-]*(?:\.[A-Za-z0-9-]+)*(?![A-Za-z0-9_@#-])(?:[/?#:][^\s<>()\[\]`]*)?"
+)
 _REFERENCE = re.compile(
     rf"(?P<url>{_URL})"
-    r"|(?<![A-Za-z0-9])(?:#|(?i:GH)-)(?P<issue>[0-9]+)(?![A-Za-z0-9])"
-    r"|(?<![A-Za-z0-9])(?P<mention>@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9_.-]+)?(?:@[A-Za-z0-9-]+)*)"
+    # "#1" before a URL is still linked.
+    r"|(?<![A-Za-z0-9])(?:#|(?i:GH)-)(?P<issue>[0-9]+)(?!(?!https?:|www\.)[A-Za-z0-9])"
+    # "@a#1" and "@#1" are one token: rewriting half of it would link the rest.
+    r"|(?<![A-Za-z0-9])(?P<mention>@[@#]*[A-Za-z0-9][A-Za-z0-9-]*"
+    r"(?:/[A-Za-z0-9_.-]+)?(?:[@#]+[A-Za-z0-9-]+)*)"
 )
-_IN_URL = re.compile(r"(?:://|www\.)[^\s<]*$")
+# Longer upstream bullets are cut: the span scan is quadratic.
+_MAX_BULLET = 4000
 
 
 def bullets(body: str | None) -> list[str]:
@@ -80,7 +88,7 @@ def bullets(body: str | None) -> list[str]:
             current = None
         elif current:
             current[1] += " " + stripped
-    return [f"- {p} {neutralize(_CONTROL.sub(' ', text).strip())}" for p, text in out]
+    return [f"- {p} {neutralize(_CONTROL.sub(' ', text).strip()[:_MAX_BULLET])}" for p, text in out]
 
 
 def _in_destination(before: str) -> bool:
@@ -96,6 +104,11 @@ def _in_destination(before: str) -> bool:
     return True
 
 
+def _in_url(before: str) -> bool:
+    token = re.split(r"[\s<]", before)[-1]
+    return "://" in token or "www." in token
+
+
 def _encode_url_ticks(text: str) -> str:
     """Encode backticks that belong to a URL: GitHub does not read them as code."""
     out, pos, opener = "", 0, 0
@@ -105,7 +118,7 @@ def _encode_url_ticks(text: str) -> str:
         if opener:  # inside a code span, only a run of the same length matters
             opener = 0 if len(run[0]) == opener else opener
             out += run[0]
-        elif _IN_URL.search(out) or _in_destination(out):
+        elif _in_url(out) or _in_destination(out):
             out += "%60" * len(run[0])
         else:
             n = len(run[0]) - (len(out) - len(out.rstrip("\\"))) % 2
@@ -140,9 +153,10 @@ def neutralize(text: str) -> str:
             return m[0]
         if m["issue"]:
             return f"{UPSTREAM}#{m['issue']}"
-        # A neighbouring backtick would lengthen the run; a backslash would escape it.
-        before = " " if m.string[: m.start()].endswith(("`", "\\")) else ""
-        after = " " if m.string.startswith("`", m.end()) else ""
+        # A neighbouring backtick would lengthen the run, a backslash would escape
+        # it, and "$`...`$" is math.
+        before = " " if m.string[: m.start()].endswith(("`", "\\", "$")) else ""
+        after = " " if m.string.startswith(("`", "$"), m.end()) else ""
         return f"{before}{ticks}{m['mention']}{ticks}{after}"
 
     def plain(start: int, end: int) -> str:

@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 from datetime import date
 from pathlib import Path
 
@@ -231,6 +232,13 @@ def bullet(body):
         ("`` <!-- h --> ``@b", "`` <!-- h --> `` `@b`"),
         ("\\@x", "\\ `@x`"),
         ("@x@y", "`@x@y`"),
+        ("$@y$ http://-GH-1", "$ `@y` $ http://-attractify-logan/pecron-monitor#1"),
+        ('"www.x.com/@y" e.g.www.x.com/@y', '"www.x.com/`@y`" e.g.www.x.com/`@y`'),
+        ("http://x_y.com/@z http://@z", "http://x_y.com/`@z` http://`@z`"),
+        ("https://#1", "https://attractify-logan/pecron-monitor#1"),
+        ("@x#1 @#5 @x/t#1", "`@x#1` `@#5` `@x/t#1`"),
+        ("#1www.x.com", "attractify-logan/pecron-monitor#1www.x.com"),
+        ("(www.x.com/@y) https://x.com/#1", "(www.x.com/@y) https://x.com/#1"),
         ("_@x_ __#2__", "_`@x`_ __attractify-logan/pecron-monitor#2__"),
         (
             "#1/#2 @a/@b",
@@ -264,6 +272,13 @@ def bullet(body):
         "tick-before-mention",
         "backslash",
         "chained",
+        "math-and-hyphen-host",
+        "unlinked-www",
+        "bad-host",
+        "no-host",
+        "mention-then-issue",
+        "issue-then-url",
+        "real-urls",
         "emphasis",
         "slash-lists",
         "after-ampersand-or-dot",
@@ -318,6 +333,13 @@ def test_sections_and_bullets():
 
 def test_an_inline_code_span_is_not_a_fence():
     assert update_library.bullets("## Fixed\n```x``` inline\n- a") == ["- Fixed: a"]
+
+
+@pytest.mark.parametrize("text", ["://" * 40000 + " " + "`a" * 9000, "](" + "`a" * 60000])
+def test_a_hostile_bullet_does_not_stall(text):
+    start = time.monotonic()
+    update_library.bullets("## Fixed\n- " + text)
+    assert time.monotonic() - start < 10
 
 
 def test_null_body_gives_only_the_link(repo, capsys):
