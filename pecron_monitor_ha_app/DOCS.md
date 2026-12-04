@@ -2,7 +2,7 @@
 
 Monitor and control Pecron portable power stations in Home Assistant. The app
 runs [pecron-monitor](https://github.com/attractify-logan/pecron-monitor)
-v0.8.6 and creates MQTT discovery entities for each of your units.
+v0.8.7 and creates MQTT discovery entities for each of your units.
 
 This is an unofficial community project. It is not affiliated with, endorsed by
 or supported by Pecron.
@@ -116,14 +116,14 @@ mkdir pecron-setup
 cd pecron-setup
 python3 -m venv venv
 source venv/bin/activate
-pip install https://github.com/attractify-logan/pecron-monitor/archive/refs/tags/v0.8.6.tar.gz
+pip install https://github.com/attractify-logan/pecron-monitor/archive/refs/tags/v0.8.7.tar.gz
 pecron-monitor --version
 ```
 
 On Windows (not tested), use `py -m venv venv` and `venv\Scripts\activate` in
 place of the `python3` and `source` lines.
 
-The last command should print `pecron-monitor 0.8.6`. Then run the wizard:
+The last command should print `pecron-monitor 0.8.7`. Then run the wizard:
 
 ```bash
 pecron-monitor --setup
@@ -283,7 +283,7 @@ configuration options**. A dash means no default. Restart the app after saving.
 
 ### Models and product keys
 
-From the pecron-monitor v0.8.6 documentation. Product keys differ between
+From the pecron-monitor v0.8.7 documentation. Product keys differ between
 sources, so **the value the setup wizard gives you is authoritative**.
 Automatic and the cloud modes correct a wrong product key from your account's
 device list; **Local only does not check or correct it**. A wrong device key is
@@ -347,9 +347,10 @@ F3000LFP:
 | Local only, 10 s | about 25 s |
 | Automatic, 70 s (after the startup warm-up) | about 75 to 85 s |
 
-A local read takes about 5 s, the poll interval is added after it, and units are
-read one after another. Expect roughly the poll interval plus 5 s per unit in
-Local only. Intervals below 10 s and other models were not measured.
+These figures predate parallel local polling (pecron-monitor 0.8.6) and kept-open
+local connections (0.8.7), so current timing may be shorter. Local units are now
+read at the same time, not one after another. Intervals below 10 s and other
+models were not measured.
 
 pecron-monitor's source notes that without high-frequency reporting, new data
 from the cloud may arrive only about every 20 minutes, however often it is
@@ -414,8 +415,9 @@ MQTT broker settings:
 
 - A select in Local only or during a cloud outage: expected; see
   [Limitations](#limitations).
-- A switch: look for `Write to ... not confirmed`, `Local connect failed` or,
-  at debug level, `Cannot send control`. Wait about a minute before trying
+- A switch: look for `Write to ... not confirmed`, in Local only
+  `Local TCP connection failed for ...` or, at debug level, `Cannot send
+  control`. Wait about a minute before trying
   again. In testing from a computer, one command sent about 18 s after the
   previous one had no effect and logged nothing at the default level.
 - Check the unit itself before assuming what an output is doing.
@@ -442,8 +444,10 @@ The log shows `Login rejected (result=...)` for the local connection. Copy
 
 `No reading from ... marking it unavailable in Home Assistant` names the device.
 
-- Local: look for `Local connect failed` in the log (shown at the default
-  level). Check that the unit is on, the LAN IP address is right (use a DHCP
+- Local: look for `Local TCP connection failed for ...`,
+  `Local TCP read returned no data for ...` or `Local TCP read failed for ...`.
+  The first two show at the default level in Local only, but only at debug level
+  in Automatic. The third always shows. Check that the unit is on, the LAN IP address is right (use a DHCP
   reservation) and Home Assistant can reach that network.
 - Cloud: look for `not found or not bound` (check the device key; that device
   gets no entities), `OFFLINE (device may not be connected to WiFi/internet)`
