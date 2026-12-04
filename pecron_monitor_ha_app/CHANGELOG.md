@@ -6,6 +6,22 @@ All notable changes to this app are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
+### Changed
+
+- pecron-monitor updated from v0.8.6 to
+  [v0.8.7](https://github.com/attractify-logan/pecron-monitor/releases/tag/v0.8.7).
+- Documentation updated for pecron-monitor v0.8.7.
+
+### Fixed
+
+- Local connections: with a poll interval under 25 seconds, the app now keeps
+  the connection to each unit open between polls and reconnects once if the
+  unit drops it. This stops the regular `Connection closed` failures on fast
+  polling. With 25 seconds or more, the connection still closes after each
+  poll.
+
 ## [0.4.0] - 2026-12-01
 
 ### Changed
