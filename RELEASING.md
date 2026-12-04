@@ -16,20 +16,93 @@ A published version never changes. To fix a release, publish a new version.
   visibility*): `pecron-monitor-ha-app`, `amd64-pecron-monitor-ha-app` and
   `aarch64-pecron-monitor-ha-app`. While they are private, installs fail.
 
+## Version numbers
+
+Below, `VERSION` is the app version: `X.Y.Z` or `X.Y.Z.N`.
+
+- `X.Y.Z` is the pecron-monitor version the release ships (`ARG
+  PECRON_MONITOR_VERSION` in
+  [`pecron_monitor_ha_app/Dockerfile`](pecron_monitor_ha_app/Dockerfile),
+  without the `v`).
+- The first release of a pecron-monitor version is plain `X.Y.Z`.
+- Later releases on the same pecron-monitor version change only the app. They
+  add a build number `N`: `X.Y.Z.1`, `X.Y.Z.2`, and so on, with no upper limit,
+  no leading zeros and never `.0`.
+- **Sequence:** the next version follows the highest `v*` git tag. If that tag
+  has the same `X.Y.Z`, the next version is its `N + 1` (plain `X.Y.Z` counts
+  as `N` = 0). Otherwise, and before the first tag, it is plain `X.Y.Z`. A
+  version may skip build numbers only if every skipped version is already
+  published in the registry, which happens when a release failed after
+  publishing its image but before tagging (see
+  [Recovering from a failed release](#recovering-from-a-failed-release)).
+- `X.Y.Z-N` is not used: Home Assistant ranks `0.8.7-1` **below** `0.8.7`, so
+  users would not be offered the update. Home Assistant orders `0.8.7` <
+  `0.8.7.1` < `0.8.7.10` < `0.8.8`.
+- `X.Y.Z.N` is not SemVer, but it is a valid image tag and git tag.
+- Releases up to 0.5.0 used an independent version.
+
+Do not write four-part versions such as `0.8.7.1` in `README.md`,
+`pecron_monitor_ha_app/README.md` or `DOCS.md`: `tests/test_docs.py` reads them
+as IP addresses.
+
+### Changelog layout
+
+Each `## [VERSION] - YYYY-MM-DD` section in
+[`pecron_monitor_ha_app/CHANGELOG.md`](pecron_monitor_ha_app/CHANGELOG.md) has
+up to two headings, in this order, each followed by a flat bullet list. Nothing
+comes before the first heading.
+
+1. `### pecron-monitor vA.B.C → vX.Y.Z`, when the pecron-monitor version
+   changed (`vA.B.C` is the previous pin, `vX.Y.Z` the new one). The first bullet
+   links the upstream release
+   (`https://github.com/attractify-logan/pecron-monitor/releases/tag/vX.Y.Z`);
+   the other bullets describe what users notice from the library change. A
+   pecron-monitor update always has this section.
+2. `### App`: changes to this repository's code, configuration, documentation
+   and image.
+
+Leave out a heading with nothing under it, such as the pecron-monitor heading in
+an app-only `X.Y.Z.N` release. Bullets may start with `Fixed:`, `Changed:`,
+`Added:` or `Removed:` where that helps. No other headings, and no `####`
+subsections. The release workflow refuses any other layout.
+
+```markdown
+## [0.8.8] - 2027-01-15
+
+### pecron-monitor v0.8.7 → v0.8.8
+
+- [pecron-monitor v0.8.8](https://github.com/attractify-logan/pecron-monitor/releases/tag/v0.8.8).
+- Fixed: what users notice from an upstream fix.
+
+### App
+
+- Added: what users notice from an app change.
+```
+
 ## Steps
 
-1. On `main`, add a `## [X.Y.Z]` section to
+1. On `main`, add a `## [X.Y.Z]` or `## [X.Y.Z.N]` section to
    [`pecron_monitor_ha_app/CHANGELOG.md`](pecron_monitor_ha_app/CHANGELOG.md)
-   and merge it. Leave `version` in `config.yaml` alone.
+   and merge it. Leave `version` in `config.yaml` alone. For a pecron-monitor
+   update, write the `### pecron-monitor` part first, from the upstream release
+   notes: read every release since the previous pin, describe what users
+   notice, and link them. Then write the `### App` part.
 2. Run the workflow from `main`: *Actions > Release > Run workflow*, or
-   `gh workflow run release.yaml --ref main -f version=X.Y.Z`.
+   `gh workflow run release.yaml --ref main -f version=0.8.7`.
 
-   It stops before building unless the version is SemVer (without `+build`
-   metadata), has a changelog section, is greater than `version` in
-   `config.yaml` (or equal to it while no `v*` git tag exists) and is not
-   already published. It then runs the CI checks, including the smoke test,
-   before it pushes anything.
-3. Review the pull request "Release X.Y.Z to users". It sets `version` and, the
+   It stops before building unless the version:
+
+   - is `X.Y.Z` or `X.Y.Z.N` ([Version numbers](#version-numbers));
+   - has the `X.Y.Z` of the pecron-monitor version in the Dockerfile;
+   - has no git tag yet, and is greater than `version` in `config.yaml` (or
+     equal to it while no `v*` git tag exists);
+   - is the next version in the sequence, or skips only published versions;
+   - has a changelog section in the [layout](#changelog-layout) above;
+   - is not already published.
+
+   It then runs the CI checks, including the smoke test, before it pushes
+   anything.
+3. Review the pull request "Release VERSION to users". It sets `version` and, the
    first time, `image`. Add `breaking_versions` now if needed (see below).
 4. Workflows do not start on a pull request opened by GitHub Actions. **Close
    and reopen it** to run CI.
@@ -46,7 +119,7 @@ automatically. Describe the action to take in the changelog.
 
 ```yaml
 breaking_versions:
-  - "X.Y.Z"
+  - "VERSION"
 ```
 
 ## Changes to `config.yaml` are visible before a release
@@ -85,14 +158,14 @@ tags from the failed attempt are overwritten.
 ### Failure after the manifest is published
 
 A new run, and re-running the build or manifest jobs, are refused because
-`ghcr.io/jrwagz/pecron-monitor-ha-app:X.Y.Z` exists. If in doubt, release the
-next patch version instead. Otherwise finish by hand, from the step that failed.
+`ghcr.io/jrwagz/pecron-monitor-ha-app:VERSION` exists. If in doubt, release the
+next build number instead. Otherwise finish by hand, from the step that failed.
 
 - **Tag and GitHub release, or pull request job failed:** fix the cause and use
   **Re-run failed jobs**. If that fails because a step already half happened, use
   the commands below.
 - **Manifest signing failed:** the later jobs did not run. Releasing the next
-  patch version is preferred. To sign by hand instead, install
+  build number is preferred. To sign by hand instead, install
   [Cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and
   log in to `ghcr.io` with a token that has `write:packages`. Keyless signing
   records **your own identity, including your email address, in a public
@@ -100,28 +173,35 @@ next patch version instead. Otherwise finish by hand, from the step that failed.
 
   ```bash
   image=ghcr.io/jrwagz/pecron-monitor-ha-app
-  digest=$(docker buildx imagetools inspect "$image:X.Y.Z" --format '{{.Manifest.Digest}}')
+  digest=$(docker buildx imagetools inspect "$image:VERSION" --format '{{.Manifest.Digest}}')
   cosign sign "$image@$digest"
   ```
 
   Then do the following steps.
 - **Git tag and GitHub release** (use the commit the workflow ran on; skip the
-  command if the release exists; for a pre-release such as `1.2.3-rc.1`, add
-  `--prerelease`):
+  command if the release exists):
 
   ```bash
-  python3 .github/scripts/release.py notes X.Y.Z > /tmp/notes.md
-  gh release create vX.Y.Z --target <commit-sha> --title vX.Y.Z --notes-file /tmp/notes.md
+  python3 .github/scripts/release.py notes VERSION > /tmp/notes.md
+  gh release create vVERSION --target <commit-sha> --title vVERSION --notes-file /tmp/notes.md --latest
   ```
 
-- **Pull request.** If the branch `release/vX.Y.Z` was already pushed, only the
+- **Pull request.** If the branch `release/vVERSION` was already pushed, only the
   last command is needed:
 
   ```bash
   git fetch origin
-  git switch -c release/vX.Y.Z origin/main
-  python3 .github/scripts/release.py bump X.Y.Z
-  git commit -m "Release X.Y.Z to users" pecron_monitor_ha_app/config.yaml
-  git push origin release/vX.Y.Z
-  gh pr create --base main --head release/vX.Y.Z --title "Release X.Y.Z to users" --body "Merging this releases X.Y.Z to users."
+  git switch -c release/vVERSION origin/main
+  python3 .github/scripts/release.py bump VERSION
+  git commit -m "Release VERSION to users" pecron_monitor_ha_app/config.yaml
+  git push origin release/vVERSION
+  gh pr create --base main --head release/vVERSION --title "Release VERSION to users" --body "Merging this releases VERSION to users."
   ```
+
+### Skipping a version that was never tagged
+
+When the next build number is released instead of a version whose image was
+published but never tagged, that version gets no GitHub release. Copy the
+headings and bullets of its changelog section into the new version's section
+(merging them under the same headings), so the GitHub release does not lose its
+pecron-monitor notes.

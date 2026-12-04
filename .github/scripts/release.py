@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Checks and file edits for .github/workflows/release.yaml. Standard library only.
 
+Versions are X.Y.Z, the bundled pecron-monitor version, or X.Y.Z.N for the
+N-th app-only release on that pecron-monitor version (see RELEASING.md).
+
 release.py validate VERSION         every precondition of a release
 release.py manifest-absent VERSION  refuse once the release manifest is published
 release.py notes VERSION            print the changelog section
@@ -18,14 +21,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG = "pecron_monitor_ha_app/config.yaml"
 CHANGELOG = "pecron_monitor_ha_app/CHANGELOG.md"
+DOCKERFILE = "pecron_monitor_ha_app/Dockerfile"
 IMAGE = "ghcr.io/jrwagz/pecron-monitor-ha-app"
 
-# SemVer 2.0.0 without build metadata: "+" is not allowed in an image tag.
+# X.Y.Z or X.Y.Z.N with N >= 1. Not "-N": Home Assistant sorts 0.8.7-1 below 0.8.7.
 _NUMBER = r"(?:0|[1-9]\d*)"
-_IDENTIFIER = rf"(?:{_NUMBER}|\d*[A-Za-z-][0-9A-Za-z-]*)"
-_SEMVER = re.compile(
-    rf"({_NUMBER})\.({_NUMBER})\.({_NUMBER})(?:-({_IDENTIFIER}(?:\.{_IDENTIFIER})*))?"
-)
+_VERSION = re.compile(rf"({_NUMBER})\.({_NUMBER})\.({_NUMBER})(?:\.([1-9]\d*))?")
+_PIN = re.compile(r"^ARG PECRON_MONITOR_VERSION=v?(\S+)[ \t]*$", re.MULTILINE)
+_LIBRARY_HEADING = re.compile(r"### pecron-monitor v\d+\.\d+\.\d+ → v(\S+)")
 _VERSION_LINE = re.compile(r'^version:[ \t]*["\']?([^"\'\s#]+)["\']?[^\n]*$', re.MULTILINE)
 
 
@@ -33,18 +36,86 @@ class ReleaseError(Exception):
     pass
 
 
-def parse(version: str) -> tuple:
-    """Return a key that sorts in SemVer precedence order."""
-    match = _SEMVER.fullmatch(version)
+def parse(version: str) -> tuple[int, int, int, int]:
+    """Return (X, Y, Z, N), which sorts in release order; N is 0 for plain X.Y.Z."""
+    match = _VERSION.fullmatch(version)
     if not match:
-        raise ReleaseError(f"{version!r} is not a SemVer version such as 1.2.3 or 1.2.3-rc.1")
-    pre = match[4]
-    identifiers = tuple(
-        (0, int(part), "") if part.isdigit() else (1, 0, part)
-        for part in (pre.split(".") if pre else ())
-    )
-    # A release sorts after its pre-releases.
-    return int(match[1]), int(match[2]), int(match[3]), pre is None, identifiers
+        raise ReleaseError(
+            f"{version!r} is not an app version: use X.Y.Z (the pecron-monitor version) "
+            "or X.Y.Z.N for an app-only release"
+        )
+    return int(match[1]), int(match[2]), int(match[3]), int(match[4] or 0)
+
+
+def unparse(key: tuple[int, int, int, int]) -> str:
+    x, y, z, n = key
+    return f"{x}.{y}.{z}" + (f".{n}" if n else "")
+
+
+def check_pin(version: str, dockerfile: str) -> None:
+    """X.Y.Z must be the pecron-monitor version the Dockerfile installs."""
+    match = _PIN.search(dockerfile)
+    if not match:
+        raise ReleaseError(f"no 'ARG PECRON_MONITOR_VERSION=' line in {DOCKERFILE}")
+    library = unparse((*parse(version)[:3], 0))
+    if library != match[1]:
+        raise ReleaseError(
+            f"{version} does not match pecron-monitor v{match[1]} in {DOCKERFILE}: "
+            f"release {match[1]} or {match[1]}.N"
+        )
+
+
+def check_sequence(version: str, tags: list[str], run: Callable = subprocess.run) -> None:
+    """Refuse a skipped build number, unless every skipped version is published."""
+    released = []
+    for tag in tags:
+        if tag.startswith("v"):
+            try:
+                released.append(parse(tag[1:]))
+            except ReleaseError:
+                pass  # not a release tag
+    new = parse(version)
+    previous = max(released, default=None)
+    if previous and previous[:3] == new[:3]:
+        expected = (*new[:3], previous[3] + 1)
+    else:
+        expected = (*new[:3], 0)
+    after = f" after v{unparse(previous)}" if previous else ""
+    if new[3] < expected[3] or not all(
+        published(unparse((*new[:3], n)), run) for n in range(expected[3], new[3])
+    ):
+        raise ReleaseError(
+            f"the next release{after} is {unparse(expected)}, not {version}; a build number "
+            "may be skipped only if every skipped version is already published"
+        )
+
+
+def check_layout(text: str, version: str) -> None:
+    """Allow only the pecron-monitor heading, then the App heading, each at most once."""
+    library = unparse((*parse(version)[:3], 0))
+    seen = []
+    for line in text.splitlines():
+        if not seen and line.strip() and not line.startswith("###"):
+            raise ReleaseError(
+                f"the {version} section must start with '### pecron-monitor ...' or '### App'"
+            )
+        if not re.match(r"#{3,}", line):
+            continue
+        match = _LIBRARY_HEADING.fullmatch(line)
+        if match and match[1] != library:
+            raise ReleaseError(f"{line!r} must end in v{library}, the version being released")
+        kind = "library" if match else "app" if line == "### App" else None
+        if kind is None:
+            raise ReleaseError(
+                f"{line!r} is not allowed in the {version} section: use only "
+                f"'### pecron-monitor vA.B.C → v{library}' and '### App'"
+            )
+        if kind in seen or (kind == "library" and seen):
+            raise ReleaseError(
+                f"in the {version} section, '### pecron-monitor' and '### App' appear "
+                "at most once each, in that order"
+            )
+        seen.append(kind)
 
 
 def config_version(config: str) -> str:
@@ -79,16 +150,22 @@ def check_order(version: str, current: str, tags: list[str]) -> None:
         raise ReleaseError(f"{version} must be {needed} the version in {CONFIG} ({current})")
 
 
-def check_manifest_absent(version: str, run: Callable = subprocess.run) -> None:
-    """Fail unless the registry says the tag does not exist. Needs a registry login."""
+def published(version: str, run: Callable = subprocess.run) -> bool:
+    """Ask the registry; raise unless it clearly answers. Needs a registry login."""
     ref = f"{IMAGE}:{version}"
     result = run(["docker", "buildx", "imagetools", "inspect", ref], capture_output=True, text=True)
     if result.returncode == 0:
-        raise ReleaseError(f"{ref} is already published; a published tag never changes")
+        return True
     output = result.stderr + result.stdout
     missing = (f"{ref}: not found", "manifest unknown", "MANIFEST_UNKNOWN")
     if not any(text in output for text in missing):
         raise ReleaseError(f"could not check whether {ref} exists: {output.strip()}")
+    return False
+
+
+def check_manifest_absent(version: str, run: Callable = subprocess.run) -> None:
+    if published(version, run):
+        raise ReleaseError(f"{IMAGE}:{version} is already published; a published tag never changes")
 
 
 def bump(config: str, version: str) -> str:
@@ -116,9 +193,17 @@ def main(argv: list[str], root: Path = ROOT, run: Callable = subprocess.run) -> 
     try:
         parse(version)
         if command == "validate":
-            notes((root / CHANGELOG).read_text(encoding="utf-8"), version)
+            try:
+                dockerfile = (root / DOCKERFILE).read_text(encoding="utf-8")
+            except FileNotFoundError:
+                raise ReleaseError(f"{DOCKERFILE} does not exist") from None
+            check_pin(version, dockerfile)
             current = config_version((root / CONFIG).read_text(encoding="utf-8"))
-            check_order(version, current, git_tags(root))
+            tags = git_tags(root)
+            check_order(version, current, tags)
+            check_sequence(version, tags, run)
+            section = notes((root / CHANGELOG).read_text(encoding="utf-8"), version)
+            check_layout(section, version)
             check_manifest_absent(version, run)
             print(f"{version} can be released")
         elif command == "manifest-absent":
