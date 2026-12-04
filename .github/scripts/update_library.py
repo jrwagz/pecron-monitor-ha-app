@@ -38,12 +38,15 @@ _KINDS = {
     "deprecated": "Changed:",
 }
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t].*)?")
-_FENCE = re.compile(r"(`{3,}|~{3,})")
+_FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})")  # "```x``` y" is a code span
 _BULLET = re.compile(r"(?:[-*+]|[0-9]+\.)[ \t]+(.*)")
 _CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x85  ]")
 _TICKS = re.compile(r"`+")
-_ISSUE = re.compile(r"(?<![\w/&])(?:#|(?i:GH)-)([0-9]+)\b")
-_MENTION = re.compile(r"(?<![\w/.])@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9_.-]+)?")
+# re.ASCII: GitHub still links a reference or mention right after a non-ASCII letter.
+_ISSUE = re.compile(r"(?<![\w/&])(?:#|(?i:GH)-)([0-9]+)\b", re.ASCII)
+_MENTION = re.compile(
+    r"(?<![\w/.])@[A-Za-z0-9][A-Za-z0-9-]*(?:/[A-Za-z0-9_.-]+)?(?:@[A-Za-z0-9-]+)*", re.ASCII
+)
 
 
 def bullets(body: str | None) -> list[str]:
@@ -90,21 +93,32 @@ def neutralize(text: str) -> str:
             spans.append((start, runs[close].end()))
             i = close + 1
         else:
-            unmatched.add(len(run[0]))
+            unmatched.add(n)
             i += 1
     # Backticks around a mention must not pair with a stray backtick run.
     ticks = "`" * next(n for n in range(1, len(text) + 2) if n not in unmatched)
 
-    def plain(part: str) -> str:
-        part = _ISSUE.sub(lambda m: f"{UPSTREAM}#{m[1]}", part)
-        part = _MENTION.sub(lambda m: f"{ticks}{m[0]}{ticks}", part)
-        return part.replace("<", "&lt;").replace("![", "[")
+    def code(m: re.Match) -> str:
+        # A neighbouring backtick would lengthen the run; a backslash would escape it.
+        before = " " if m.string[: m.start()].endswith(("`", "\\")) else ""
+        after = " " if m.string.startswith("`", m.end()) else ""
+        return f"{before}{ticks}{m[0]}{ticks}{after}"
+
+    def plain(start: int, end: int) -> str:
+        part = _ISSUE.sub(lambda m: f"{UPSTREAM}#{m[1]}", text[start:end])
+        # After _ISSUE, which skips "&#35;". "&#64;name" would render as a mention.
+        part = part.replace("&", "&amp;")
+        # Pad against the code spans on either side of this part too.
+        left, right = text[start - 1 : start], text[end : end + 1]
+        part = _MENTION.sub(code, left + part + right)[len(left) :]
+        part = part[: len(part) - len(right)]
+        return re.sub(r"!+\[", "[", part.replace("<", "&lt;"))
 
     out, pos = [], 0
     for start, end in spans:
-        out += [plain(text[pos:start]), text[start:end]]
+        out += [plain(pos, start), text[start:end]]
         pos = end
-    return "".join(out) + plain(text[pos:])
+    return "".join(out) + plain(pos, len(text))
 
 
 def _output(run: Callable, args: list[str]) -> str:

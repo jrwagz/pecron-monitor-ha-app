@@ -104,6 +104,7 @@ def test_version_accepted(version):
         "0.8.7.01",
         "0.8.7-rc.1",
         "0.8.7.1.1",
+        "0.8.7.1\u0663",
     ],
 )
 def test_version_rejected(version):

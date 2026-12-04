@@ -126,7 +126,7 @@ subsections. The release workflow refuses any other layout.
    [Auto release workflow](.github/workflows/auto-release.yaml) runs on every
    push to `main` that changes the changelog. It starts the Release workflow
    for the top version section, unless that version is already tagged or is
-   lower than `version` in `config.yaml`. Its log says either
+   not newer than `version` in `config.yaml`. Its log says either
    `Started the release of VERSION.` or `Nothing to release.`
 2. The Release workflow can also be started by hand from `main`: *Actions >
    Release > Run workflow*, or

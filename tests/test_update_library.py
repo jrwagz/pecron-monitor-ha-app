@@ -139,11 +139,6 @@ def test_tags_that_are_not_versions_are_skipped(repo, capsys, tag):
     assert apply(repo, upstream([rel("v0.8.7"), rel(tag)]), capsys)[1]["target"] == "0.8.7"
 
 
-def test_non_ascii_digits_are_not_versions():
-    with pytest.raises(release.ReleaseError):
-        release.parse("0.8.7.1٣")
-
-
 def test_annotated_tag_uses_the_peeled_commit(repo, capsys):
     ref = "refs/tags/v0.8.7"
     ls_remote = f"{'a' * 40}\t{ref}\n{SHA_NEW}\t{ref}^{{}}\n"
@@ -226,7 +221,14 @@ def bullet(body):
         ("thanks @someone and @org/team", "thanks `@someone` and `@org/team`"),
         ("<!-- x --> <img>", "&lt;!-- x --> &lt;img>"),
         ("![a](u)", "[a](u)"),
-        ("https://x/@scope/pkg a@b.com x/#1 &#12;", "https://x/@scope/pkg a@b.com x/#1 &#12;"),
+        ("!![a](u)", "[a](u)"),
+        ("\u00e9@x \u00e9#12", "\u00e9`@x` \u00e9attractify-logan/pecron-monitor#12"),
+        ("&#64;x &#35;12", "&amp;#64;x &amp;#35;12"),
+        ("@a`` <img> ``", "`@a` `` <img> ``"),
+        ("`` <!-- h --> ``@b", "`` <!-- h --> `` `@b`"),
+        ("\\@x", "\\ `@x`"),
+        ("@x@y", "`@x@y`"),
+        ("https://x/@scope/pkg a@b.com x/#1", "https://x/@scope/pkg a@b.com x/#1"),
         ("`#12 GH-12 @someone <!-- x --> <img> ![a](u)`", None),
         ("``<!-- x -->` <!-- y -->", "``&lt;!-- x -->` &lt;!-- y -->"),
         ("`` a ` @x ``", None),
@@ -238,6 +240,13 @@ def bullet(body):
         "mentions",
         "html",
         "image",
+        "double-bang",
+        "non-ascii-before",
+        "entities",
+        "tick-after-mention",
+        "tick-before-mention",
+        "backslash",
+        "chained",
         "not-references",
         "code-span",
         "unequal-ticks",
@@ -280,6 +289,10 @@ def test_sections_and_bullets():
         "- Removed: rem",
         "- Fixed: after fence",
     ]
+
+
+def test_an_inline_code_span_is_not_a_fence():
+    assert update_library.bullets("## Fixed\n```x``` inline\n- a") == ["- Fixed: a"]
 
 
 def test_null_body_gives_only_the_link(repo, capsys):

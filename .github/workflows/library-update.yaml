@@ -31,6 +31,7 @@ jobs:
         with:
           ref: main
       - name: Open the pull request for a new release
+        shell: bash # pipefail: a failed gh in a pipe must fail the step
         run: |
           plan=$(python3 .github/scripts/update_library.py plan)
           target=$(jq -r '.target // empty' <<<"$plan")
