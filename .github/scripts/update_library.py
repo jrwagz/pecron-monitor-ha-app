@@ -40,7 +40,7 @@ _KINDS = {
 _HEADING = re.compile(r" {0,3}#{1,6}(?:[ \t].*)?")
 _FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})")  # "```x``` y" is a code span
 _BULLET = re.compile(r"(?:[-*+]|[0-9]+\.)[ \t]+(.*)")
-_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x85  ]")
+_CONTROL = re.compile("[\x00-\x08\x0b-\x1f\x7f\x85\u2028\u2029]")
 _TICKS = re.compile(r"`+")
 # GitHub links a reference or mention after anything but an ASCII letter or digit,
 # whatever Markdown suggests. A URL is kept whole only where GitHub is sure to
@@ -51,6 +51,7 @@ _URL = (
 )
 _REFERENCE = re.compile(
     rf"(?P<url>{_URL})"
+    r"|(?P<amp>&)"
     # "#1" before a URL is still linked.
     r"|(?<![A-Za-z0-9])(?:#|(?i:GH)-)(?P<issue>[0-9]+)(?!(?!https?:|www\.)[A-Za-z0-9])"
     # "@a#1" and "@#1" are one token: rewriting half of it would link the rest.
@@ -128,44 +129,50 @@ def _encode_url_ticks(text: str) -> str:
     return out + text[pos:]
 
 
+def _code_spans(text: str) -> list[tuple[int, int]] | None:
+    """The CommonMark code spans, or None unless every backtick run belongs to one."""
+    spans, pos = [], 0
+    while run := _TICKS.search(text, pos):
+        if (len(text[: run.start()]) - len(text[: run.start()].rstrip("\\"))) % 2:
+            return None  # an escaped backtick is a literal one
+        close = next(
+            (r for r in _TICKS.finditer(text, run.end()) if len(r[0]) == len(run[0])), None
+        )
+        if not close:
+            return None
+        spans.append((run.start(), close.end()))
+        pos = close.end()
+    return spans
+
+
 def neutralize(text: str) -> str:
     """Defuse references, mentions, HTML and images outside CommonMark code spans."""
     text = _encode_url_ticks(text)
-    runs = list(_TICKS.finditer(text))
-    spans, unmatched, i = [], set(), 0
-    while i < len(runs):
-        run = runs[i]
-        # A backslash before the run escapes its first backtick.
-        start = run.start() + (len(text[: run.start()]) - len(text[: run.start()].rstrip("\\"))) % 2
-        n = run.end() - start
-        close = next((j for j in range(i + 1, len(runs)) if len(runs[j][0]) == n), None)
-        if n and close is not None:
-            spans.append((start, runs[close].end()))
-            i = close + 1
-        else:
-            unmatched.add(n)
-            i += 1
-    # Backticks around a mention must not pair with a stray backtick run.
-    ticks = "`" * next(n for n in range(1, len(text) + 2) if n not in unmatched)
+    spans = _code_spans(text)
+    if spans is None:
+        # GitHub does not pair the rest as CommonMark does once one run has no
+        # closer, so drop the code formatting and treat it all as plain text.
+        text, spans = text.replace("`", "'"), []
 
     def defuse(m: re.Match) -> str:
         if m["url"]:
-            return m[0]
+            return m[0]  # GitHub does not decode entities in a bare URL
+        if m["amp"]:
+            return "&amp;"  # "&#64;name" would render as a mention
         if m["issue"]:
             return f"{UPSTREAM}#{m['issue']}"
         # A neighbouring backtick would lengthen the run, a backslash would escape
         # it, and "$`...`$" is math.
         before = " " if m.string[: m.start()].endswith(("`", "\\", "$")) else ""
         after = " " if m.string.startswith(("`", "$"), m.end()) else ""
-        return f"{before}{ticks}{m['mention']}{ticks}{after}"
+        return f"{before}`{m['mention']}`{after}"
 
     def plain(start: int, end: int) -> str:
         # One character of context, to pad and to judge what precedes a reference.
         left, right = text[start - 1 : start] if start else "", text[end : end + 1]
         part = _REFERENCE.sub(defuse, left + text[start:end] + right)
         part = part[len(left) : len(part) - len(right)]
-        # "&#64;name" would render as a mention.
-        return re.sub(r"!+\[", "[", part.replace("&", "&amp;").replace("<", "&lt;"))
+        return re.sub(r"!+\[", "[", part.replace("<", "&lt;"))
 
     out, pos = [], 0
     for start, end in spans:
