@@ -47,7 +47,7 @@
       "description": "Changes to the app need a release, which Renovate cannot do",
       "matchFileNames": ["pecron_monitor_ha_app/**"],
       "prBodyNotes": [
-        "This changes the app. Release it (see RELEASING.md) and consider `breaking_versions`. If this updates pecron-monitor, release the plain new version (X.Y.Z) with a `### pecron-monitor` changelog section written from the upstream release notes; otherwise release the next build number (X.Y.Z.N) with an `### App` section."
+        "This changes the app. Merging its changelog section to `main` starts the release (see RELEASING.md); consider `breaking_versions`. If this updates pecron-monitor, release the plain new version (X.Y.Z) with a `### pecron-monitor` changelog section written from the upstream release notes; otherwise release the next build number (X.Y.Z.N) with an `### App` section."
       ]
     }
   ]

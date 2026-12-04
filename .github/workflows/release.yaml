@@ -149,6 +149,7 @@ jobs:
     needs: github-release
     runs-on: ubuntu-26.04
     permissions:
+      actions: write
       contents: write
       pull-requests: write
     steps:
@@ -167,6 +168,13 @@ jobs:
             -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit -m "Release $VERSION to users" pecron_monitor_ha_app/config.yaml
           git push origin "$branch"
-          gh pr create --base main --head "$branch" --title "Release $VERSION to users" --body \
-            "Merging this releases $VERSION to users. Before merging, check that the package is public. \
-          CI does not start on this pull request by itself: close and reopen it. See RELEASING.md."
+          body="$RUNNER_TEMP/body.md"
+          printf 'Merging this releases %s to users.\n\n' "$VERSION" > "$body"
+          cat >> "$body" <<'EOF'
+          CI was started on this branch by the release workflow. Before merging, check that the package
+          is public and decide on `breaking_versions` (see RELEASING.md).
+          EOF
+          gh pr create --base main --head "$branch" --title "Release $VERSION to users" \
+            --body-file "$body"
+          # A pull request opened with GITHUB_TOKEN starts no workflows; a dispatch does.
+          gh workflow run ci.yaml --ref "$branch"

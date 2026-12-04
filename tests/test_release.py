@@ -332,6 +332,56 @@ def test_the_guard_checks_the_image_the_workflow_publishes():
     assert jobs["github-release"]["needs"] == "manifest"
 
 
-@pytest.mark.parametrize("argv", [[], ["validate"], ["publish", "1.0.0"]])
+def write_changelog(repo, *versions):
+    """Sections newest first, as in the real changelog."""
+    text = "# Changelog\n\n## [Unreleased]\n\n" + "".join(section(v) for v in versions)
+    (repo / release.CHANGELOG).write_text(text)
+
+
+@pytest.mark.parametrize(
+    "versions,tags,expected",
+    [
+        (["0.8.8.1", "0.8.8"], [], "0.8.8.1\n"),
+        (["0.8.8.1", "0.8.8"], ["v0.8.8.1"], ""),
+        (["0.4.0"], [], ""),  # lower than the config version 0.5.0
+        ([], [], ""),
+        (["1.0", "0.8.8"], [], ""),  # not a version: nothing, not the next section
+    ],
+    ids=["new", "tagged", "lower", "unreleased-only", "invalid"],
+)
+def test_pending(repo, capsys, versions, tags, expected):
+    write_changelog(repo, *versions)
+    for name in tags:
+        tag(repo, name)
+    assert release.main(["pending"], repo) == 0
+    assert capsys.readouterr().out == expected
+
+
+def test_pending_skips_unreleased_in_any_case(repo, capsys):
+    write_changelog(repo, "0.8.8")
+    path = repo / release.CHANGELOG
+    path.write_text(path.read_text().replace("## [Unreleased]", "## UNRELEASED"))
+    assert release.main(["pending"], repo) == 0
+    assert capsys.readouterr().out == "0.8.8\n"
+
+
+def test_pending_fails_on_a_broken_config(repo, capsys):
+    (repo / release.CONFIG).write_text("name: x\n")
+    assert release.main(["pending"], repo) == 1
+    assert "::error::no version line" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        [],
+        ["validate"],
+        ["manifest-absent"],
+        ["notes"],
+        ["bump"],
+        ["publish", "1.0.0"],
+        ["pending", "0.8.7"],
+    ],
+)
 def test_usage(argv):
     assert release.main(argv) == 2
