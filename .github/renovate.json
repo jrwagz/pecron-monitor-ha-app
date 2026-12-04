@@ -7,16 +7,6 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "pecron-monitor: the version tag and its commit change together",
-      "managerFilePatterns": ["/^pecron_monitor_ha_app/Dockerfile$/"],
-      "matchStrings": [
-        "ARG PECRON_MONITOR_VERSION=(?<currentValue>v\\S+)\\s+ARG PECRON_MONITOR_SHA=(?<currentDigest>[a-f0-9]{40})"
-      ],
-      "depNameTemplate": "attractify-logan/pecron-monitor",
-      "datasourceTemplate": "github-tags"
-    },
-    {
-      "customType": "regex",
       "description": "Mosquitto image used by the smoke test",
       "managerFilePatterns": ["/^tests/smoke/run\\.sh$/"],
       "matchStrings": ["mosquitto=(?<depName>eclipse-mosquitto):(?<currentValue>[\\w.-]+)"],
@@ -47,7 +37,7 @@
       "description": "Changes to the app need a release, which Renovate cannot do",
       "matchFileNames": ["pecron_monitor_ha_app/**"],
       "prBodyNotes": [
-        "This changes the app. Merging its changelog section to `main` starts the release (see RELEASING.md); consider `breaking_versions`. If this updates pecron-monitor, release the plain new version (X.Y.Z) with a `### pecron-monitor` changelog section written from the upstream release notes; otherwise release the next build number (X.Y.Z.N) with an `### App` section."
+        "This changes the app. Merging its changelog section to `main` starts the release (see RELEASING.md); consider `breaking_versions`. Release the next build number (X.Y.Z.N) with an `### App` section."
       ]
     }
   ]

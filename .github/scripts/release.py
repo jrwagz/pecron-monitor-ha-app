@@ -28,9 +28,11 @@ IMAGE = "ghcr.io/jrwagz/pecron-monitor-ha-app"
 
 # X.Y.Z or X.Y.Z.N with N >= 1. Not "-N": Home Assistant sorts 0.8.7-1 below 0.8.7.
 _NUMBER = r"(?:0|[1-9]\d*)"
-_VERSION = re.compile(rf"({_NUMBER})\.({_NUMBER})\.({_NUMBER})(?:\.([1-9]\d*))?")
-_PIN = re.compile(r"^ARG PECRON_MONITOR_VERSION=v?(\S+)[ \t]*$", re.MULTILINE)
-_LIBRARY_HEADING = re.compile(r"### pecron-monitor v\d+\.\d+\.\d+ → v(\S+)")
+_VERSION = re.compile(rf"({_NUMBER})\.({_NUMBER})\.({_NUMBER})(?:\.([1-9]\d*))?", re.ASCII)
+_PIN = re.compile(r"^ARG PECRON_MONITOR_VERSION=v?(\S+)[ \t]*$", re.MULTILINE | re.ASCII)
+_LIBRARY_HEADING = re.compile(r"### pecron-monitor v\d+\.\d+\.\d+ → v(\S+)", re.ASCII)
+# A changelog section ends at the next version or at the link definitions.
+_SECTION_END = re.compile(r"^(?:## |\[[^\]]+\]:)", re.MULTILINE)
 _VERSION_LINE = re.compile(r'^version:[ \t]*["\']?([^"\'\s#]+)["\']?[^\n]*$', re.MULTILINE)
 
 
@@ -134,8 +136,7 @@ def notes(changelog: str, version: str) -> str:
     if not match:
         raise ReleaseError(f"{CHANGELOG} has no '## [{version}]' heading")
     rest = changelog[match.end() :]
-    # The section ends at the next version or at the link definitions.
-    end = re.search(r"^(?:## |\[[^\]]+\]:)", rest, re.MULTILINE)
+    end = _SECTION_END.search(rest)
     body = rest[: end.start() if end else None].strip()
     if not body:
         raise ReleaseError(f"the {version} section of {CHANGELOG} is empty")

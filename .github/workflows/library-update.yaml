@@ -1,0 +1,92 @@
+name: pecron-monitor update
+
+# Opens one pull request per new pecron-monitor release, with the Dockerfile
+# pin and a changelog section generated from the upstream release notes.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: library-update
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Open the pecron-monitor update pull request
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      # Credentials are kept: this job pushes the update branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Open the pull request for a new release
+        shell: bash # pipefail: a failed gh in a pipe must fail the step
+        run: |
+          plan=$(python3 .github/scripts/update_library.py plan)
+          target=$(jq -r '.target // empty' <<<"$plan")
+          if [ -z "$target" ]; then
+            echo "pecron-monitor is up to date"
+            exit 0
+          fi
+          if ! [[ $target =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Unexpected target version."
+            exit 1
+          fi
+
+          branch="pecron-monitor/v$target"
+          states=$(gh pr list --head "$branch" --state all --json state,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not) | .state] | unique | join(" ")')
+          case " $states " in
+            *" OPEN "*)
+              echo "The pull request for $branch is open."
+              exit 0
+              ;;
+            " CLOSED ")
+              echo "::notice::The update PR was closed; reopen it to take this version."
+              exit 0
+              ;;
+          esac
+
+          # Recreates the branch if a failed run left it behind.
+          git switch -c "$branch"
+          python3 .github/scripts/update_library.py apply --body-file "$RUNNER_TEMP/body.md"
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Update pecron-monitor to v$target" \
+            pecron_monitor_ha_app/Dockerfile pecron_monitor_ha_app/CHANGELOG.md
+          git push --force origin "HEAD:refs/heads/$branch"
+          # A pull request opened with GITHUB_TOKEN starts no workflows; a
+          # dispatch does. Before the pull request, so a failure is retried.
+          gh workflow run ci.yaml --ref "$branch"
+          url=$(gh pr create --base main --head "$branch" \
+            --title "Update pecron-monitor to v$target" --body-file "$RUNNER_TEMP/body.md")
+
+          # Close older update pull requests, unless the maintainer edited them.
+          superseded=$(gh pr list --state open --limit 100 \
+            --json number,headRefName,isCrossRepository,author |
+            jq -r --arg branch "$branch" '.[]
+              | select((.headRefName | startswith("pecron-monitor/v"))
+                and .headRefName != $branch
+                and (.isCrossRepository | not)
+                and .author.login == "app/github-actions")
+              | .number')
+          for number in $superseded; do
+            edited=$(gh pr view "$number" --json commits --jq '[.commits[].authors[].email
+              | select(. != "41898282+github-actions[bot]@users.noreply.github.com")] | length')
+            if [ "$edited" = 0 ]; then
+              gh pr close "$number" --delete-branch --comment "Superseded by $url."
+            else
+              gh pr comment "$number" --body "Superseded by $url."
+            fi
+          done
