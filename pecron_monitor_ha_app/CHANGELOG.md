@@ -8,6 +8,14 @@ changes. Releases up to 0.5.0 used an independent version.
 
 ## [Unreleased]
 
+## [0.8.8] - 2026-12-12
+
+### pecron-monitor v0.8.7 → v0.8.8
+
+- [pecron-monitor v0.8.8](https://github.com/attractify-logan/pecron-monitor/releases/tag/v0.8.8).
+- Fixed: **F3000LFP controls no longer report successful writes as failures.** Since v0.8.6, the station could apply a setting even though the monitor reported failure. Local TCP and Bluetooth LE now decrypt encrypted write replies and still accept plain replies from other models. Thanks to `@mbilykov` for reporting this (attractify-logan/pecron-monitor#125, attractify-logan/pecron-monitor#126).
+- Fixed: **Invalid control writes are blocked before sending.** When the device metadata provides constraints, the monitor rejects writes to read-only controls, unsupported options, and numbers outside the allowed range. This protects against devices that acknowledge invalid writes as successful (attractify-logan/pecron-monitor#127).
+
 ## [0.8.7] - 2026-12-04
 
 ### App
