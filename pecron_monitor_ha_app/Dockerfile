@@ -14,8 +14,8 @@ RUN pip install --no-cache-dir -r /tmp/requirements.txt \
 # because the image has no git; --no-deps keeps requirements.txt the only
 # source of dependency versions, and pip check fails the build if upstream
 # gains a dependency we do not install.
-ARG PECRON_MONITOR_VERSION=v0.8.8
-ARG PECRON_MONITOR_SHA=3e1fcc4a96b42906afcccf7bbe1e7066b04c50b8
+ARG PECRON_MONITOR_VERSION=v0.8.9
+ARG PECRON_MONITOR_SHA=9d31a5e4a647b9c2db1c9073bebd55b2ac2a195a
 RUN pip install --no-cache-dir --no-deps \
         "https://github.com/attractify-logan/pecron-monitor/archive/${PECRON_MONITOR_SHA}.tar.gz" \
     && pip check

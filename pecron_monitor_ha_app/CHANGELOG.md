@@ -8,6 +8,14 @@ changes. Releases up to 0.5.0 used an independent version.
 
 ## [Unreleased]
 
+## [0.8.9] - 2026-12-15
+
+### pecron-monitor v0.8.8 → v0.8.9
+
+- [pecron-monitor v0.8.9](https://github.com/attractify-logan/pecron-monitor/releases/tag/v0.8.9).
+- Fixed: **F5000LFP local reads:** If a poll returns no data, the monitor tries one fresh TCP session. When a device sends battery current but no overall status code, `--status` now shows the inferred battery direction instead of `Unknown (-1)`. A reported device status still takes precedence. Thanks to `@SxthGear` (attractify-logan/pecron-monitor#129).
+- Added: **Local TCP diagnostics:** Empty reads now report timing, consecutive failures and response details. Recovery is logged per device. Use `-v` to see individual attempts, connection loss and reconnects without dumping response values. Thanks to `@jrwagz` (attractify-logan/pecron-monitor#130).
+
 ## [0.8.8] - 2026-12-12
 
 ### pecron-monitor v0.8.7 → v0.8.8
