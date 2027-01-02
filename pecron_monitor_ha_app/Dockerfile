@@ -1,4 +1,4 @@
-ARG BUILD_FROM=ghcr.io/home-assistant/base-python:3.15-alpine3.24-2026.11.1
+ARG BUILD_FROM=ghcr.io/home-assistant/base-python:3.15-alpine3.24-2026.12.0
 FROM ${BUILD_FROM}
 
 ARG BUILD_VERSION=dev
